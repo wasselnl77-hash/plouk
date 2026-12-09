@@ -156,6 +156,8 @@ export class Warp {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(buf, 12, w * h * 4));
       gl.uniform1f(this.u.uOpaque, depth === 32 ? 0 : 1);
+      // Size the drawing buffer now, before the first frame, not during the move (see draw()).
+      this.size(false);
       return true;
     } catch (e) {
       console.info('[plouk] no window snapshot, using the CSS warp:', e);
@@ -201,18 +203,25 @@ export class Warp {
     this.canvas.width = this.canvas.height = 1;
   }
 
-  draw() {
-    const gl = this.gl;
+  /** Sets the drawing buffer size. Resizing reallocates it, so this only runs when the size really changes. */
+  size(half) {
     const c = this.canvas;
-    // 28 blur samples per pixel is a lot for small GPUs. Once the picture is visibly blurred,
-    // half resolution scaled up looks the same at a quarter of the work.
-    const dpr = (devicePixelRatio || 1) * (this.amt > 0.15 ? 0.5 : 1);
+    const dpr = (devicePixelRatio || 1) * (half ? 0.5 : 1);
     const w = Math.round(c.clientWidth * dpr);
     const h = Math.round(c.clientHeight * dpr);
     if (c.width !== w || c.height !== h) {
       c.width = w;
       c.height = h;
     }
+    return [w, h];
+  }
+
+  draw() {
+    const gl = this.gl;
+    // 28 blur samples per pixel is a lot for small GPUs. Once the picture is visibly blurred,
+    // half resolution scaled up looks the same at a quarter of the work. While closing it stays
+    // at half: flipping back to full size as the picture settles reallocated the buffer mid-move.
+    const [w, h] = this.size(this.closing || this.amt > 0.15);
     gl.viewport(0, 0, w, h);
     gl.uniform2f(this.u.uRes, w, h);
     gl.uniform1f(this.u.uAmt, this.amt);
@@ -251,6 +260,8 @@ export class Warp {
     }
     this.mode = (await this.snapshot()) ? 'gpu' : 'css';
     if (this.mode === 'gpu') {
+      clearTimeout(this.releaseTimer); // reopened before the last close finished: keep the buffer
+      this.closing = false;
       this.amt = 0;
       this.live = true;
       this.draw();
@@ -296,6 +307,7 @@ export class Warp {
       { duration: 260, easing: 'cubic-bezier(.5,0,.9,.5)', fill: 'forwards' }
     );
     if (this.mode === 'gpu') {
+      this.closing = true;
       const done = await this.animateTo(0, 620, ease.inOutCubic);
       if (!done) return;
       // Hand back to the live interface (it kept running underneath).
@@ -303,13 +315,14 @@ export class Warp {
       await this.canvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out' }).finished.catch(() => {});
       this.canvas.classList.remove('on');
       this.live = false;
-      this.release();
+      // Freeing the buffer is not urgent, and doing it now lands on the frame the interface returns.
+      this.releaseTimer = setTimeout(() => this.release(), 400);
     } else {
       await this.cssWarp(false);
     }
   }
 
-  /** Fallback without a snapshot: each piece zooms out of the centre and blurs. */
+  /** Fallback without a snapshot: each piece zooms out of the centre and fades. */
   cssWarp(out) {
     const app = document.getElementById('app').getBoundingClientRect();
     const cx = app.left + app.width / 2;
@@ -320,8 +333,10 @@ export class Warp {
       .map((el) => {
         const r = el.getBoundingClientRect();
         el.style.transformOrigin = `${cx - r.left}px ${cy - r.top}px`;
-        const rest = { transform: 'scale(1) rotate(0deg)', filter: 'blur(0px) brightness(1)' };
-        const warped = { transform: 'scale(1.14) rotate(1.5deg)', filter: 'blur(14px) brightness(.55)' };
+        // Transform and opacity only: an animated blur over the whole interface is drawn on the CPU
+        // by WebKitGTK (Wayland has no snapshot, so it lands here) and made the way back stutter.
+        const rest = { transform: 'scale(1) rotate(0deg)', opacity: 1 };
+        const warped = { transform: 'scale(1.14) rotate(1.5deg)', opacity: 0.22 };
         return el.animate(out ? [rest, warped] : [warped, rest], {
           duration: out ? 700 : 560,
           easing: 'cubic-bezier(.65,0,.35,1)',
