@@ -322,7 +322,7 @@ export class Warp {
     }
   }
 
-  /** Fallback without a snapshot: each piece zooms out of the centre and blurs. */
+  /** Fallback without a snapshot: each piece zooms out of the centre and fades. */
   cssWarp(out) {
     const app = document.getElementById('app').getBoundingClientRect();
     const cx = app.left + app.width / 2;
@@ -333,8 +333,10 @@ export class Warp {
       .map((el) => {
         const r = el.getBoundingClientRect();
         el.style.transformOrigin = `${cx - r.left}px ${cy - r.top}px`;
-        const rest = { transform: 'scale(1) rotate(0deg)', filter: 'blur(0px) brightness(1)' };
-        const warped = { transform: 'scale(1.14) rotate(1.5deg)', filter: 'blur(14px) brightness(.55)' };
+        // Transform and opacity only: an animated blur over the whole interface is drawn on the CPU
+        // by WebKitGTK (Wayland has no snapshot, so it lands here) and made the way back stutter.
+        const rest = { transform: 'scale(1) rotate(0deg)', opacity: 1 };
+        const warped = { transform: 'scale(1.14) rotate(1.5deg)', opacity: 0.22 };
         return el.animate(out ? [rest, warped] : [warped, rest], {
           duration: out ? 700 : 560,
           easing: 'cubic-bezier(.65,0,.35,1)',
