@@ -20,6 +20,13 @@ class FetchArgs {
   var artist: String = ""
   var durationMs: Long = 0
   var dest: String = ""
+  var ytId: String? = null
+}
+
+@InvokeArg
+class ReadArgs {
+  var kind: String = ""
+  var id: String = ""
 }
 
 @InvokeArg
@@ -74,6 +81,12 @@ class PloukPlugin(private val activity: Activity) : Plugin(activity) {
 
     /** A link shared while Plouk is already running. */
     fun shared(text: String) = emit("shared") { put("text", text) }
+
+    /** How far a big playlist has been read. */
+    fun readProgress(count: Int, total: Int) = emit("read-progress") {
+      put("count", count)
+      if (total > 0) put("total", total)
+    }
   }
 
   override fun load(webView: WebView) {
@@ -99,12 +112,25 @@ class PloukPlugin(private val activity: Activity) : Plugin(activity) {
     val args = invoke.parseArgs(FetchArgs::class.java)
     io.execute {
       try {
-        val path = NewPipeEngine.fetch(args.title, args.artist, args.durationMs, args.dest)
+        val path = NewPipeEngine.fetch(args.title, args.artist, args.durationMs, args.dest, args.ytId)
         val result = JSObject()
         result.put("path", path)
         invoke.resolve(result)
       } catch (e: Exception) {
         invoke.reject(e.message ?: "Couldn't find “${args.title}”")
+      }
+    }
+  }
+
+  /** Reads a YouTube video or playlist link (kind "video" or "playlist") through NewPipe. */
+  @Command
+  fun readLink(invoke: Invoke) {
+    val args = invoke.parseArgs(ReadArgs::class.java)
+    io.execute {
+      try {
+        invoke.resolve(JSObject(NewPipeEngine.readLink(args.kind, args.id) { count, total -> readProgress(count, total) }.toString()))
+      } catch (e: Exception) {
+        invoke.reject(NewPipeEngine.plainError(e, args.kind))
       }
     }
   }

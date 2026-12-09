@@ -88,7 +88,7 @@ download() {
 
 publish() {
   need_id
-  gh api -X PATCH "$API/releases/$RELEASE_ID" -F draft=false -f make_latest=true --jq '"Published " + .html_url'
+  gh api -X PATCH "$API/releases/$RELEASE_ID" -f tag_name="$TAG" -F draft=false -f make_latest=true --jq '"Published " + .html_url'
 }
 
 cmd=${1:-}

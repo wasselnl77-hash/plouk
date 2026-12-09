@@ -1,4 +1,4 @@
-//! Turns a Spotify track into a local audio file and looks after the song
+//! Turns a track (Spotify, or a YouTube video) into a local audio file and looks after the song
 //! cache. On desktop the song is found with Plouk's own yt-dlp (ytdlp.rs); on
 //! Android the NewPipe extractor does it through the Kotlin plugin (android.rs).
 //! Either way only the raw audio is fetched, never YouTube's player, so there
@@ -43,6 +43,9 @@ pub struct TrackReq {
     pub title: String,
     pub artist: String,
     pub duration_ms: u64,
+    /// YouTube video to play directly (tracks that came from a YouTube link).
+    #[serde(default)]
+    pub yt_id: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -103,7 +106,7 @@ impl Resolver {
     }
 
     /// Waits until the engine is ready, or reports why it never will be.
-    async fn ready(&self) -> Result<(), String> {
+    pub(crate) async fn ready(&self) -> Result<(), String> {
         let mut rx = self.state_tx.subscribe();
         loop {
             {
@@ -198,8 +201,12 @@ impl Resolver {
 
     /// Returns a local file for the track, sharing work with any identical request in flight.
     pub async fn prepare(self: Arc<Self>, track: TrackReq) -> Result<Prepared, String> {
-        if !track.id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        // Spotify ids are alphanumeric; YouTube tracks are "yt-" plus the video id.
+        if track.id.is_empty() || !track.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err("Invalid track id".into());
+        }
+        if track.yt_id.as_deref().is_some_and(|v| !crate::youtube::valid_video_id(v)) {
+            return Err("Invalid video id".into());
         }
         if let Some(p) = self.cached(&track.id) {
             // Mark as recently played so the cache keeps it.

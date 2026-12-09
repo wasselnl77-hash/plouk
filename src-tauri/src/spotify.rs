@@ -37,6 +37,9 @@ pub struct Track {
     pub duration_ms: u64,
     pub explicit: bool,
     pub art: Option<String>,
+    /// Set for YouTube tracks: that exact video is played instead of searching by title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yt_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -142,6 +145,7 @@ fn list_item(v: &Value, art: Option<&String>) -> Option<Track> {
         duration_ms: v["duration"].as_u64().unwrap_or(0),
         explicit: v["isExplicit"].as_bool().unwrap_or(false),
         art: art.cloned(),
+        yt_id: None,
     })
 }
 
@@ -157,6 +161,7 @@ fn single_track(e: &Value) -> Option<Track> {
         duration_ms: e["duration"].as_u64().unwrap_or(0),
         explicit: e["isExplicit"].as_bool().unwrap_or(false),
         art: best_image(e),
+        yt_id: None,
     })
 }
 

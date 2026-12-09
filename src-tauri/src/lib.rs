@@ -9,6 +9,7 @@ mod resolver;
 mod snapshot;
 mod spotify;
 mod updater;
+mod youtube;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -41,12 +42,12 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-/// A Spotify link handed to Plouk at launch (`plouk <link>`), waiting for the page to pick it up.
+/// A Spotify or YouTube link handed to Plouk at launch (`plouk <link>`), waiting for the page to pick it up.
 struct LaunchUri(Mutex<Option<String>>);
 
 #[cfg(desktop)]
 fn spotify_arg(args: &[String]) -> Option<String> {
-    args.iter().skip(1).find(|a| !spotify::parse_refs(a).is_empty()).cloned()
+    args.iter().skip(1).find(|a| !spotify::parse_refs(a).is_empty() || youtube::parse_link(a).is_some()).cloned()
 }
 
 #[tauri::command]
@@ -191,7 +192,14 @@ fn app_info(app: AppHandle, resolver: State<'_, Arc<Resolver>>) -> AppInfo {
 // ------------------------------------------------------------- spotify & youtube
 
 #[tauri::command]
-async fn fetch_collection(input: String) -> Result<spotify::Collection, String> {
+async fn fetch_collection(
+    app: AppHandle,
+    resolver: State<'_, Arc<Resolver>>,
+    input: String,
+) -> Result<spotify::Collection, String> {
+    if spotify::parse_refs(&input).is_empty() && youtube::parse_link(&input).is_some() {
+        return youtube::fetch(&app, resolver.inner(), &input).await;
+    }
     spotify::fetch(&input).await
 }
 
@@ -365,6 +373,73 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+// ------------------------------------------------------------- mini player
+
+#[derive(Default)]
+struct Mini {
+    /// x, y, width, height and maximized state of the window before it became the mini player.
+    saved: Mutex<Option<(i32, i32, u32, u32, bool)>>,
+    /// Where the mini player was last left, so it comes back to the same corner.
+    spot: Mutex<Option<(i32, i32)>>,
+}
+
+/// The mini player is the same window, made small, kept on top and put back afterwards. (Wayland
+/// compositors may ignore "always on top" and where the window is placed.)
+#[tauri::command]
+fn set_mini(app: AppHandle, mini: State<'_, Mini>, on: bool) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        let _ = (app, mini, on);
+        Err("The mini player is for computers".into())
+    }
+    #[cfg(desktop)]
+    {
+        use tauri::{LogicalSize, PhysicalPosition, PhysicalSize};
+        const MINI: (f64, f64) = (400.0, 148.0);
+        const MINI_MIN: (f64, f64) = (300.0, 110.0);
+        const FULL_MIN: (f64, f64) = (1000.0, 660.0); // keep in step with tauri.conf.json
+        let w = app.get_webview_window("main").ok_or("No window")?;
+        let err = |e: tauri::Error| e.to_string();
+        let mut saved = mini.saved.lock().unwrap();
+        if on {
+            if saved.is_some() {
+                return Ok(());
+            }
+            let (pos, size) = (w.outer_position().map_err(err)?, w.inner_size().map_err(err)?);
+            let maximized = w.is_maximized().map_err(err)?;
+            if maximized {
+                w.unmaximize().map_err(err)?;
+            }
+            *saved = Some((pos.x, pos.y, size.width, size.height, maximized));
+            w.set_min_size(Some(LogicalSize::new(MINI_MIN.0, MINI_MIN.1))).map_err(err)?;
+            w.set_size(LogicalSize::new(MINI.0, MINI.1)).map_err(err)?;
+            let spot = *mini.spot.lock().unwrap();
+            if let Some((x, y)) = spot {
+                let _ = w.set_position(PhysicalPosition::new(x, y));
+            } else if let Ok(Some(m)) = w.current_monitor() {
+                // First time: the bottom right corner of the screen the window is on.
+                let (area, scale) = (m.work_area(), m.scale_factor());
+                let x = area.position.x + area.size.width as i32 - ((MINI.0 + 24.0) * scale) as i32;
+                let y = area.position.y + area.size.height as i32 - ((MINI.1 + 24.0) * scale) as i32;
+                let _ = w.set_position(PhysicalPosition::new(x, y));
+            }
+            let _ = w.set_always_on_top(true);
+        } else if let Some((x, y, width, height, maximized)) = saved.take() {
+            if let Ok(p) = w.outer_position() {
+                *mini.spot.lock().unwrap() = Some((p.x, p.y));
+            }
+            let _ = w.set_always_on_top(false);
+            w.set_min_size(Some(LogicalSize::new(FULL_MIN.0, FULL_MIN.1))).map_err(err)?;
+            w.set_size(PhysicalSize::new(width, height)).map_err(err)?;
+            let _ = w.set_position(PhysicalPosition::new(x, y));
+            if maximized {
+                let _ = w.maximize();
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(desktop)]
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     use media::MediaKey;
@@ -437,6 +512,7 @@ pub fn run() {
 
     let app = builder
         .manage(LaunchUri(Mutex::new(launch_uri)))
+        .manage(Mini::default())
         .manage(Prefs { close_to_tray: AtomicBool::new(true), autostarted })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -511,6 +587,7 @@ pub fn run() {
             load_state,
             save_state,
             quit_app,
+            set_mini,
             launch_hidden,
             set_close_to_tray,
             autostart_state,

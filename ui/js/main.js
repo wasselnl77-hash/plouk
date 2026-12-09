@@ -368,7 +368,7 @@ const menubar = new MenuBar($('menubar'), $('dropdown'), () => {
       id: 'plouk',
       items: [
         { label: 'Options…', kbd: `${MOD()},`, action: () => options.open() },
-        { label: 'Play a Spotify link…', kbd: `${MOD()}L`, action: () => openModal('pasteModal') },
+        { label: 'Play a Spotify or YouTube link…', kbd: `${MOD()}L`, action: () => openModal('pasteModal') },
         '-',
         { label: 'Hide to tray', kbd: `${MOD()}W`, action: hideToTray },
         { label: 'Quit Plouk', kbd: `${MOD()}Q`, action: quit },
@@ -420,6 +420,7 @@ const menubar = new MenuBar($('menubar'), $('dropdown'), () => {
           ? []
           : [
               '-',
+              { label: 'Mini player', kbd: `${MOD()}${isMac() ? '⇧' : 'Shift '}M`, action: () => setMini(true) },
               { label: app.classList.contains('maximized') ? 'Restore window' : 'Maximize window', action: () => appWindow?.toggleMaximize() },
               { label: 'Minimize', action: () => appWindow?.minimize() },
             ]),
@@ -668,7 +669,7 @@ function pushMedia(force = false) {
 function prepare(track) {
   if (prepared.has(track.id)) return Promise.resolve(prepared.get(track.id));
   if (!preparing.has(track.id)) {
-    const req = { id: track.id, title: track.title, artist: track.artist, durationMs: track.durationMs };
+    const req = { id: track.id, title: track.title, artist: track.artist, durationMs: track.durationMs, ytId: track.ytId };
     preparing.set(
       track.id,
       invoke('prepare_track', { track: req })
@@ -1275,15 +1276,29 @@ document.addEventListener('pointerdown', (e) => {
 });
 $('queueList').addEventListener('scroll', () => showRowMenu(false), { passive: true });
 
+const LINK_RE = /spotify|youtube\.com|youtu\.be/i;
+
+// Big YouTube playlists are read in pages; the toast counts them.
+listen('read-progress', ({ payload: p }) => {
+  if (!toasts.has('read')) return;
+  const n = p.count.toLocaleString();
+  toast(p.total ? `Reading from YouTube… ${n} of ${p.total.toLocaleString()}` : `Reading from YouTube… ${n} songs`, 'info', {
+    id: 'read',
+    sticky: true,
+    progress: p.total ? Math.min(1, p.count / p.total) : undefined,
+  });
+});
+
 async function loadFromText(text, point) {
   menubar.close();
   if (options.isOpen) options.close();
-  if (!/spotify/i.test(text || '')) {
-    toast("That doesn't look like a Spotify link", 'error');
+  if (!LINK_RE.test(text || '')) {
+    toast("That doesn't look like a Spotify or YouTube link", 'error');
     return;
   }
   if (point) ambient.ripple(point.x, point.y, 2.4);
-  const t = toast('Reading from Spotify…', 'info', { id: 'read', sticky: true });
+  const source = /spotify/i.test(text) ? 'Spotify' : 'YouTube';
+  const t = toast(`Reading from ${source}…`, 'info', { id: 'read', sticky: true });
   let col;
   try {
     col = await invoke('fetch_collection', { input: text });
@@ -1306,10 +1321,10 @@ async function loadFromText(text, point) {
 
 function showEmpty(title, sub) {
   app.classList.add('is-empty');
-  setTitle(title || (PLAT.mobile ? 'Share a Spotify playlist' : 'Drop a Spotify playlist'));
+  setTitle(title || (PLAT.mobile ? 'Share a playlist' : 'Drop a playlist'));
   $('sub').textContent = sub || (PLAT.mobile
-    ? 'In Spotify, tap Share → Plouk, or tap + to paste a link'
-    : `Drag it straight out of the Spotify app, or paste a link with ${MOD()}V`);
+    ? 'From Spotify or YouTube, tap Share → Plouk, or tap + to paste a link'
+    : `Drag it out of the Spotify app, or paste a Spotify or YouTube link with ${MOD()}V`);
   showProgress(0, 0);
   applyPalette(null);
   app.style.setProperty('--accent', `rgb(${DEFAULT_PALETTE.accent.join(',')})`);
@@ -1373,7 +1388,7 @@ window.addEventListener('drop', (e) => {
 document.addEventListener('paste', (e) => {
   if (e.target.closest?.('input')) return;
   const text = e.clipboardData?.getData('text') || '';
-  if (/spotify/i.test(text)) loadFromText(text, { x: innerWidth / 2, y: innerHeight / 2 });
+  if (LINK_RE.test(text)) loadFromText(text, { x: innerWidth / 2, y: innerHeight / 2 });
 });
 
 // ------------------------------------------------------------------ controls
@@ -1493,6 +1508,12 @@ window.addEventListener('keydown', (e) => {
   const k = e.key;
   if (e.ctrlKey || e.metaKey) {
     const key = k.toLowerCase();
+    if (e.shiftKey && key === 'm' && !PLAT.mobile) {
+      e.preventDefault();
+      setMini(!mini);
+      return;
+    }
+    if (mini && (key === 'l' || key === ',')) return; // no room for dialogs or options
     const run = { ',': () => options.toggle(), q: quit, w: hideToTray, l: () => openModal('pasteModal'), arrowright: next, arrowleft: prev }[key];
     if (run) {
       e.preventDefault();
@@ -1501,6 +1522,10 @@ window.addEventListener('keydown', (e) => {
     return; // Ctrl+V falls through to the paste handler
   }
   if (options.isOpen) return;
+  if (mini && k === 'Escape') {
+    setMini(false);
+    return;
+  }
   if (k === ' ') {
     e.preventDefault();
     if (!e.repeat) togglePlay();
@@ -1525,7 +1550,7 @@ window.addEventListener('keydown', (e) => {
   }
   else if (k === 'l' || k === 'L') setTab('lyrics');
   else if (k === 'q' || k === 'Q') setTab('queue');
-  else if (k === '?') openModal('helpModal', !$('helpModal').classList.contains('open'));
+  else if (k === '?' && !mini) openModal('helpModal', !$('helpModal').classList.contains('open'));
   else if (k === 'Escape') document.querySelectorAll('.modal.open').forEach((m) => openModal(m.id, false));
 });
 
@@ -1537,6 +1562,34 @@ document.addEventListener('pointerup', (e) => {
   const b = e.target.closest?.('button');
   if (b && e.pointerType === 'mouse') setTimeout(() => b.blur(), 0);
 });
+
+// Mini player (desktop): the same window made small and kept on top (see set_mini in lib.rs).
+// Same page, so playback, queue and every event keep working; the glow is switched off meanwhile
+// (the library, queue and options aren't shown, so nothing else animates).
+let mini = false;
+async function setMini(on) {
+  if (PLAT.mobile || on === mini) return;
+  mini = on;
+  if (on) {
+    menubar.close();
+    if (options.isOpen) options.close();
+    closePopovers();
+    showFxMenu(false);
+    document.querySelectorAll('.modal.open').forEach((m) => openModal(m.id, false));
+    app.classList.add('mini');
+  }
+  ambient.paused = on;
+  try {
+    await invoke('set_mini', { on });
+    if (!on) app.classList.remove('mini'); // only once the window is big again
+  } catch (e) {
+    mini = !on;
+    app.classList.toggle('mini', mini);
+    ambient.paused = mini;
+    toast(String(e), 'error');
+  }
+}
+$('miniBack').addEventListener('click', () => setMini(false));
 
 // window controls
 document.querySelectorAll('.win-btn').forEach((b) =>

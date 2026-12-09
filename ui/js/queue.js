@@ -203,7 +203,7 @@ export class Queue {
         <div class="queue-empty">
           <div class="qe-stack"><i></i><i></i><i></i></div>
           <div class="qe-title">Nothing queued yet</div>
-          <div class="qe-sub">Drop a playlist, album or a few songs from Spotify anywhere in this window.</div>
+          <div class="qe-sub">Drop a playlist, album or a few songs from Spotify, or a YouTube link, anywhere in this window.</div>
         </div>`;
       return;
     }

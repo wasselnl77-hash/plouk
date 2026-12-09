@@ -28,6 +28,13 @@ So that's what it is. A turntable, a queue, and not much else.
   them. Drag them straight out of the Spotify app, paste a link, or run
   `plouk <link>`. On your phone, tap Share → Plouk. You don't need a Spotify
   account or an API key.
+- **Or paste a YouTube link.** A video, a YouTube Music song or a whole
+  playlist, of any length. Auto-generated Mixes never end, so those play as
+  the one song you opened.
+- **A mini player.** View → Mini player (or Ctrl + Shift + M) shrinks the
+  window to a small always-on-top card with the record and the main buttons.
+  Drag it anywhere; Esc brings the full window back. (Some Wayland desktops
+  ignore "always on top".)
 - **It behaves like a turntable.** The tonearm is the progress bar. It creeps
   inward as the song plays, and you can grab it to seek. Changing songs swaps
   the record: the arm lifts, the old record slides away, the new one comes out
@@ -70,7 +77,8 @@ for a settings screen and we're not sorry.
 ## On your phone
 
 On Android you share instead of drag. In Spotify, open a playlist, album or
-song, tap Share and pick Plouk. It keeps playing with the screen off, shows up
+song, tap Share and pick Plouk. The same works for YouTube and YouTube Music.
+It keeps playing with the screen off, shows up
 on the lock screen and in the notification shade, and the buttons on your
 headphones work. Your queue and the lyrics live in a sheet you pull up from
 the bottom. On a tablet you get the full layout.
@@ -134,7 +142,9 @@ hand once.
 
 A drag out of Spotify only carries links, never audio. Plouk reads the song
 list from Spotify's public embed page and then finds each song on YouTube
-Music. On computers that's done with yt-dlp. On Android, where apps can't run
+Music. (A YouTube link skips the search: the song list is read from YouTube
+and each song plays its exact video.) On computers that's done with yt-dlp.
+On Android, where apps can't run
 programs like that, it uses the
 [NewPipe extractor](https://github.com/TeamNewPipe/NewPipeExtractor), the
 library behind the NewPipe app. Either way only the audio stream gets
@@ -161,7 +171,8 @@ plain HTML, CSS and JavaScript with no build step, in `ui/`.
 | S | Shuffle on / off |
 | [ / ] / \\ | Slower / faster / back to normal speed and pitch |
 | Q / L | Queue / lyrics |
-| Ctrl + V | Play a copied Spotify link |
+| Ctrl + V | Play a copied Spotify or YouTube link |
+| Ctrl + Shift + M | Mini player (Esc to come back) |
 | Ctrl + , | Options |
 | F10 | Open the menus |
 | Ctrl + W / Ctrl + Q | Hide to tray / quit |
@@ -171,7 +182,8 @@ On a Mac, use ⌘ instead of Ctrl.
 ## Good to know
 
 - Spotify's public page only shows the first 100 songs of a playlist, and
-  private playlists can't be read.
+  private playlists can't be read. YouTube playlists have no such limit, but
+  private ones still can't be read.
 - We build and test Plouk on openSUSE Tumbleweed (KDE, Wayland), Linux Mint
   (Cinnamon, X11) and on Android, phone and tablet sizes. The Windows and Mac versions are built on GitHub's
   machines, but we haven't had a real Windows PC or Mac to try them on yet.

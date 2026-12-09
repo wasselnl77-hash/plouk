@@ -4,6 +4,8 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
+import org.json.JSONArray
+import org.json.JSONObject
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
@@ -11,9 +13,11 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -42,19 +46,24 @@ object NewPipeEngine {
     ready = true
   }
 
-  /** Downloads the best match for the song into [dest] and returns its path. */
-  fun fetch(title: String, artist: String, durationMs: Long, dest: String): String {
+  /**
+   * Downloads a song's audio into [dest] and returns its path. A [ytId] (a track that came from a
+   * YouTube link) plays that exact video; otherwise the best search match for title and artist.
+   */
+  fun fetch(title: String, artist: String, durationMs: Long, dest: String, ytId: String? = null): String {
     init()
     val youtube = ServiceList.YouTube
-    val query = "$artist $title"
-    val wantSecs = durationMs / 1000.0
+    val url = if (!ytId.isNullOrEmpty()) {
+      "https://www.youtube.com/watch?v=$ytId"
+    } else {
+      val wantSecs = durationMs / 1000.0
+      var items = search("$artist $title", listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS))
+      if (items.isEmpty()) items = search("$artist - $title", emptyList())
+      (items.take(8).maxByOrNull { score(it, title, artist, wantSecs) }
+        ?: throw IOException("Couldn't find “$title” on YouTube")).url
+    }
 
-    var items = search(query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS))
-    if (items.isEmpty()) items = search("$artist - $title", emptyList())
-    val best = items.take(8).maxByOrNull { score(it, title, artist, wantSecs) }
-      ?: throw IOException("Couldn't find “$title” on YouTube")
-
-    val info = StreamInfo.getInfo(youtube, best.url)
+    val info = StreamInfo.getInfo(youtube, url)
     val audio = info.audioStreams
       .filter { it.format == MediaFormat.M4A && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
       .maxByOrNull { it.averageBitrate }
@@ -62,6 +71,60 @@ object NewPipeEngine {
 
     download(audio.content, File(dest))
     return dest
+  }
+
+  /**
+   * Reads a YouTube video ("video") or playlist ("playlist"), any length: NewPipe hands out a page
+   * at a time and every page is followed. Each entry is {id, title, channel, secs}; [progress]
+   * gets (songs so far, total or 0).
+   */
+  fun readLink(kind: String, id: String, progress: (Int, Int) -> Unit): JSONObject {
+    init()
+    val youtube = ServiceList.YouTube
+    val out = JSONObject()
+    val entries = JSONArray()
+    out.put("entries", entries)
+    if (kind == "video") {
+      val info = StreamInfo.getInfo(youtube, "https://www.youtube.com/watch?v=$id")
+      entries.put(entry(id, info.name, info.uploaderName, info.duration))
+      return out
+    }
+    val url = "https://www.youtube.com/playlist?list=$id"
+    val info = PlaylistInfo.getInfo(youtube, url)
+    out.put("name", info.name)
+    out.put("by", info.uploaderName)
+    val total = info.streamCount.toInt().coerceAtLeast(0)
+    fun add(items: List<StreamInfoItem>) {
+      for (item in items) {
+        val videoId = item.url.substringAfter("v=", "").substringBefore('&')
+        // Deleted and private videos show up without a usable title.
+        if (videoId.isNotEmpty() && item.name.isNotBlank() && !item.name.startsWith("[")) {
+          entries.put(entry(videoId, item.name, item.uploaderName, item.duration))
+        }
+      }
+      progress(entries.length(), total)
+    }
+    add(info.relatedItems.filterIsInstance<StreamInfoItem>())
+    var page = info.nextPage
+    while (page != null) {
+      val more = PlaylistInfo.getMoreItems(youtube, url, page)
+      add(more.items.filterIsInstance<StreamInfoItem>())
+      page = more.nextPage
+    }
+    return out
+  }
+
+  private fun entry(id: String, title: String?, channel: String?, secs: Long) = JSONObject()
+    .put("id", id)
+    .put("title", title ?: "")
+    .put("channel", channel ?: "")
+    .put("secs", secs.coerceAtLeast(0).toDouble())
+
+  /** Plain words for the errors people actually hit while reading a link. */
+  fun plainError(e: Exception, kind: String): String = when {
+    e is ContentNotAvailableException -> "That $kind is private or unavailable"
+    e is IOException || e.cause is IOException -> "Couldn't reach YouTube. Check your internet connection"
+    else -> e.message ?: "Couldn't read that $kind"
   }
 
   private fun search(query: String, filters: List<String>): List<StreamInfoItem> {

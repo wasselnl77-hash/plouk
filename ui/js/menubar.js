@@ -190,7 +190,7 @@ export class MenuBar {
   onKey(e) {
     if (!this.openId) {
       // F10 opens the menu bar, as in most Linux apps.
-      if (e.key === 'F10' && !e.target.closest?.('input') && !document.querySelector('.options.open')) {
+      if (e.key === 'F10' && !e.target.closest?.('input') && !document.querySelector('.options.open, #app.mini')) {
         e.preventDefault();
         this.open(this.titles[0].dataset.menu);
         this.highlight(0);

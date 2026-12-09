@@ -20,6 +20,7 @@ use tauri::{
 use crate::{
     media::{MediaCmd, MediaKey},
     resolver::TrackReq,
+    youtube::{Link, Listing},
 };
 
 static PLUGIN: OnceLock<PluginHandle<Wry>> = OnceLock::new();
@@ -30,6 +31,8 @@ struct NativeEvent {
     action: Option<String>,
     value: Option<f64>,
     text: Option<String>,
+    count: Option<u64>,
+    total: Option<u64>,
 }
 
 pub fn init() -> TauriPlugin<Wry> {
@@ -61,6 +64,10 @@ fn on_native_event(app: &AppHandle, ev: NativeEvent) {
     let key = match ev.kind.as_str() {
         "media-key" => MediaKey { action: ev.action.unwrap_or_default(), value: ev.value, uri: None },
         "shared" => MediaKey { action: "open".into(), value: None, uri: ev.text },
+        "read-progress" => {
+            crate::youtube::emit_progress(app, ev.count.unwrap_or(0) as usize, ev.total.map(|t| t as usize));
+            return;
+        }
         _ => return,
     };
     let _ = app.emit("media-key", key);
@@ -77,6 +84,7 @@ struct FetchArgs {
     artist: String,
     duration_ms: u64,
     dest: String,
+    yt_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +92,8 @@ struct FetchResult {
     path: String,
 }
 
-/// Finds the song on YouTube Music (NewPipe) and downloads its audio into the cache.
+/// Finds the song on YouTube Music (NewPipe), or takes the exact video a YouTube link named, and
+/// downloads its audio into the cache.
 pub async fn fetch(t: &TrackReq, cache_dir: &Path) -> Result<PathBuf, String> {
     let artist = t.artist.split(',').next().unwrap_or(&t.artist).trim().to_string();
     let args = FetchArgs {
@@ -92,6 +101,7 @@ pub async fn fetch(t: &TrackReq, cache_dir: &Path) -> Result<PathBuf, String> {
         artist,
         duration_ms: t.duration_ms,
         dest: cache_dir.join(format!("{}.m4a", t.id)).to_string_lossy().into(),
+        yt_id: t.yt_id.clone(),
     };
     let handle = plugin()?;
     let res = tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<FetchResult>("fetch", args))
@@ -103,6 +113,21 @@ pub async fn fetch(t: &TrackReq, cache_dir: &Path) -> Result<PathBuf, String> {
         return Err(format!("Couldn't download “{}”", t.title));
     }
     Ok(path)
+}
+
+/// Reads a YouTube video or playlist with NewPipe, page by page (progress arrives as "read-progress" events).
+pub async fn read(link: &Link) -> Result<Listing, String> {
+    let (kind, id) = match link {
+        Link::Video(id) => ("video", id.clone()),
+        Link::Playlist(id) => ("playlist", id.clone()),
+        Link::Mix => return Err("That's a YouTube Mix, which never ends".into()),
+    };
+    let handle = plugin()?;
+    let args = json!({ "kind": kind, "id": id });
+    tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<Listing>("readLink", args))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// Mirrors what's playing into the Android media session.

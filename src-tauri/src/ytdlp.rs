@@ -13,9 +13,15 @@ use std::{
 use futures::StreamExt;
 use serde_json::Value;
 use tauri::AppHandle;
-use tokio::{io::AsyncWriteExt, process::Command};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+};
 
-use crate::resolver::{EngineState, Resolver, TrackReq};
+use crate::{
+    resolver::{EngineState, Resolver, TrackReq},
+    youtube::{self, Entry, Link, Listing},
+};
 
 const UPDATE_EVERY: Duration = Duration::from_secs(24 * 3600);
 const EXE: &str = std::env::consts::EXE_SUFFIX;
@@ -197,6 +203,11 @@ pub async fn update_now(r: &Resolver, app: &AppHandle) -> Result<String, String>
 
 pub async fn fetch(r: &Resolver, t: &TrackReq) -> Result<PathBuf, String> {
     let bin = binary(&r.yt)?;
+    // A track that came from a YouTube link plays that exact video, no searching.
+    if let Some(video) = &t.yt_id {
+        let url = format!("https://www.youtube.com/watch?v={video}");
+        return Ok(grab(r, &bin, &url, &t.id, false).await?.0);
+    }
     let artist = t.artist.split(',').next().unwrap_or(&t.artist).trim();
     let want = t.duration_ms as f64 / 1000.0;
 
@@ -286,6 +297,87 @@ fn score(e: &Value, t: &TrackReq, artist: &str) -> f64 {
         }
     }
     s
+}
+
+/// Reads a YouTube link: one video's details, or every entry of a playlist as it streams in.
+pub async fn read(r: &Resolver, app: &AppHandle, link: &Link) -> Result<Listing, String> {
+    r.ready().await?;
+    let bin = binary(&r.yt)?;
+    match link {
+        Link::Video(id) => {
+            let url = format!("https://www.youtube.com/watch?v={id}");
+            let out = run(command(&bin).args(["-J", "--no-playlist", "--no-warnings", "--socket-timeout", "20"]).args(r.yt.js_args()).arg(&url), 90)
+                .await
+                .map_err(|e| youtube::friendly(&e, "video"))?;
+            let v: Value = serde_json::from_str(&out).map_err(|_| "Unexpected answer from YouTube")?;
+            let entry = entry_of(&v, Some(id)).ok_or("That video is private or unavailable")?;
+            Ok(Listing { entries: vec![entry], ..Default::default() })
+        }
+        Link::Playlist(id) => {
+            let url = format!("https://www.youtube.com/playlist?list={id}");
+            let mut cmd = command(&bin);
+            cmd.args(["--flat-playlist", "-j", "--no-warnings", "--socket-timeout", "20"])
+                .args(r.yt.js_args())
+                .arg(&url)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            let read = async {
+                let mut child = cmd.spawn().map_err(|e| format!("Couldn't run yt-dlp: {e}"))?;
+                let mut err = child.stderr.take().ok_or("yt-dlp gave no output")?;
+                let err_text = tokio::spawn(async move {
+                    let mut s = String::new();
+                    let _ = err.read_to_string(&mut s).await;
+                    s
+                });
+                let mut lines = BufReader::new(child.stdout.take().ok_or("yt-dlp gave no output")?).lines();
+                let mut list = Listing::default();
+                let mut total = None;
+                while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                    if list.name.is_none() {
+                        list.name = v["playlist_title"].as_str().map(String::from);
+                        list.by = v["playlist_uploader"].as_str().or(v["playlist_channel"].as_str()).map(String::from);
+                        total = v["playlist_count"].as_u64().map(|n| n as usize);
+                    }
+                    // Private and deleted videos still take a slot in a playlist.
+                    if let Some(e) = entry_of(&v, None).filter(|e| !e.title.starts_with('[')) {
+                        list.entries.push(e);
+                        if list.entries.len() % 20 == 0 {
+                            youtube::emit_progress(app, list.entries.len(), total);
+                        }
+                    }
+                }
+                let status = child.wait().await.map_err(|e| e.to_string())?;
+                if !status.success() {
+                    let text = err_text.await.unwrap_or_default();
+                    let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("unknown error");
+                    return Err(youtube::friendly(last, "playlist"));
+                }
+                youtube::emit_progress(app, list.entries.len(), total);
+                Ok::<_, String>(list)
+            };
+            tokio::time::timeout(Duration::from_secs(1800), read).await.map_err(|_| "YouTube took too long".to_string())?
+        }
+        Link::Mix => Err("That's a YouTube Mix, which never ends".into()),
+    }
+}
+
+fn entry_of(v: &Value, fallback_id: Option<&str>) -> Option<Entry> {
+    let id = v["id"].as_str().or(fallback_id)?.to_string();
+    let artist = v["artists"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+        .filter(|a| !a.is_empty())
+        .or(v["artist"].as_str().map(String::from));
+    Some(Entry {
+        id,
+        title: v["title"].as_str()?.to_string(),
+        channel: v["channel"].as_str().or(v["uploader"].as_str()).unwrap_or_default().to_string(),
+        artist,
+        secs: v["duration"].as_f64().unwrap_or(0.0),
+    })
 }
 
 async fn run(cmd: &mut Command, timeout_secs: u64) -> Result<String, String> {

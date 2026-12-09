@@ -1736,3 +1736,74 @@ kbd {
 
 /* desktop-only settings make no sense on a phone or tablet */
 #app.mobile .opt-tab[data-sec='behavior'], #app.mobile #oCacheOpen, #app.mobile #oEngineUpdate { display: none; }
+
+/* ------------------------------------------------------------------ mini player (desktop) */
+
+/* The same window, small: record, title, artist and the three main buttons. Nothing here
+   animates on its own; the record only turns because it already does. */
+.mini-drag, .mini-back { display: none; }
+#app.mini { display: block; padding: 0; --radius-win: 14px; }
+#app.mini #ambient, #app.mini #warp, #app.mini #ripples, #app.mini .titlebar, #app.mini .sidebar, #app.mini .panel,
+#app.mini .halo, #app.mini .tonearm, #app.mini .arm-bubble, #app.mini .sleeve, #app.mini .mat, #app.mini .sheen,
+#app.mini .platter::before, #app.mini .status, #app.mini .transport .side, #app.mini .time, #app.mini .dropdown,
+#app.mini .ctx-menu, #app.mini .options, #app.mini .modal, #app.mini .update-card, #app.mini .drop-sub { display: none !important; }
+#app.mini .mini-drag { display: block; position: absolute; inset: 0; z-index: 1; }
+#app.mini .mini-back {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 9px;
+  right: 10px;
+  z-index: 5;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--stroke-2);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-3);
+  transition: color 0.2s, border-color 0.2s;
+}
+#app.mini .mini-back:hover { color: var(--text); border-color: var(--text-3); }
+#app.mini .mini-back svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+#app.mini .stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  align-content: center;
+  column-gap: 14px;
+  row-gap: 4px;
+  padding: 0 16px 0 14px;
+  pointer-events: none; /* clicks fall through to the drag layer, except on the controls below */
+}
+#app.mini .controls, #app.mini .bar, #app.mini .mini-back { pointer-events: auto; }
+#app.mini .deck { --size: 92px; grid-column: 1; grid-row: 1 / 3; margin: 0; align-self: center; }
+#app.mini .platter { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+#app.mini .label { inset: 26%; }
+#app.mini .meta { grid-column: 2; grid-row: 1; width: auto; min-width: 0; min-height: 0; margin: 0; padding-right: 30px; text-align: left; align-self: end; }
+#app.mini .title, #app.mini .title.long, #app.mini .title.xlong { font-size: 17px; letter-spacing: -0.02em; line-height: 1.2; }
+#app.mini .title .line { padding: 0; text-overflow: ellipsis; }
+#app.mini .sub { margin-top: 2px; font-size: 12.5px; }
+#app.mini .transport { grid-column: 2; grid-row: 2; display: flex; width: auto; margin: 0; align-self: start; justify-content: flex-start; }
+#app.mini .controls { gap: 2px; margin-left: -6px; }
+#app.mini .controls .ctl { width: 38px; height: 38px; }
+#app.mini .controls .ctl svg { width: 20px; height: 20px; }
+#app.mini .play { width: 42px; height: 42px; box-shadow: none; transform: none; }
+#app.mini .progress { grid-column: 1 / -1; grid-row: 3; display: block; width: 100%; margin-top: 8px; pointer-events: none; }
+#app.mini .bar { height: 14px; }
+#app.mini .bar-fill { background: var(--accent); box-shadow: none; }
+#app.mini .bar-knob { box-shadow: none; }
+#app.mini .toasts { bottom: 6px; width: calc(100% - 20px); }
+#app.mini .toast { max-width: 100%; padding: 7px 12px 7px 10px; font-size: 12px; }
+
+/* Lite mode: no turning record, just the cover, still. */
+#app.lite.mini .platter { background: none; box-shadow: none; }
+#app.lite.mini .record-slot { inset: 0; border-radius: 10px; }
+#app.lite.mini .record { transform: none !important; border-radius: 10px; box-shadow: none; }
+#app.lite.mini .grooves, #app.lite.mini .spindle { display: none; }
+#app.lite.mini .label { inset: 0; border-radius: 10px; }
+#app.lite.mini .label::after { display: none; }

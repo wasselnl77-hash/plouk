@@ -61,7 +61,7 @@
       <span class="side-label">Library</span>
     </div>
     <div class="shelf" id="shelf"></div>
-    <button class="add-btn" id="addBtn" aria-label="Paste a Spotify link">
+    <button class="add-btn" id="addBtn" aria-label="Paste a Spotify or YouTube link">
       <span class="add-plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></span>
       <span class="side-label">Paste a link</span>
     </button>
@@ -232,7 +232,7 @@
         <svg viewBox="0 0 24 24"><path d="M12 4v12M6.5 11 12 16.5 17.5 11M5 20h14" /></svg>
       </div>
       <div class="drop-title">Drop to play</div>
-      <div class="drop-sub">Playlists, albums or songs from Spotify</div>
+      <div class="drop-sub">Playlists, albums or songs from Spotify or YouTube</div>
     </div>
   </div>
   <canvas id="ripples"></canvas>
@@ -329,7 +329,8 @@
                 <dt><kbd>Q</kbd> <kbd>L</kbd></dt><dd>Queue / lyrics</dd>
                 <dt><kbd>Ctrl</kbd> <kbd>,</kbd></dt><dd>Options</dd>
                 <dt><kbd>F10</kbd></dt><dd>Open the menus</dd>
-                <dt><kbd>Ctrl</kbd> <kbd>L</kbd></dt><dd>Play a Spotify link</dd>
+                <dt><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>M</kbd></dt><dd>Mini player (Esc to come back)</dd>
+                <dt><kbd>Ctrl</kbd> <kbd>L</kbd></dt><dd>Play a Spotify or YouTube link</dd>
                 <dt><kbd>Ctrl</kbd> <kbd>W</kbd> / <kbd>Q</kbd></dt><dd>Hide to tray / quit</dd>
               </dl>
             </div>
@@ -363,7 +364,7 @@
               <div class="about-disc"></div>
               <div class="about-name">Plouk</div>
               <div class="about-version" id="oVersion">Version …</div>
-              <p class="about-text">A dark, minimal vinyl player. Song lists come from Spotify's public pages, audio from YouTube Music through yt-dlp, and synced lyrics from LRCLIB.</p>
+              <p class="about-text">A dark, minimal vinyl player. Song lists come from Spotify's public pages or a YouTube link, audio from YouTube Music through yt-dlp, and synced lyrics from LRCLIB.</p>
               <div class="about-maker">
                 <span>made by</span>
                 <svg class="ehs-mark" xmlns="http://www.w3.org/2000/svg" viewBox="-12 -4 252 138" role="img" aria-label="EHS studio"><g transform="skewX(-5)"><path fill="currentColor" d="M8 0H18V100H8L0 92V8Z"/><path fill="currentColor" d="M22 0H66V18H22Z"/><path fill="currentColor" d="M22 41H56V59H22Z"/><path fill="currentColor" d="M22 82H66V100H22Z"/><path fill="currentColor" d="M82 0H100V100H82Z"/><path fill="currentColor" d="M134 0H152V100H134Z"/><path fill="currentColor" d="M104 41H130V59H104Z"/><path fill="currentColor" d="M190 0H236V18H190Z"/><path fill="currentColor" d="M168 8L176 0H186V37H168Z"/><path fill="currentColor" d="M168 41H236V59H168Z"/><path fill="currentColor" d="M218 63H236V92L228 100H218Z"/><path fill="currentColor" d="M168 82H214V100H168Z"/><g transform="translate(152.80 128) scale(1.6)"><path d="M8 -10H2Q0 -10 0 -8V-6.8Q0 -5 2 -5H6Q8 -5 8 -3V-2Q8 0 6 0H0M11.5 -14V-2Q11.5 0 13.5 0H15M9.5 -10H15M18 -10V-2Q18 0 20 0H26V-10M37 -14V0H31Q29 0 29 -2V-8Q29 -10 31 -10H37M41 -10V0M44 -8Q44 -10 46 -10H50Q52 -10 52 -8V-2Q52 0 50 0H46Q44 0 44 -2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><rect x="40.20" y="-14.40" width="1.60" height="1.60" fill="currentColor"/></g></g></svg>
@@ -379,8 +380,8 @@
   <div class="modal" id="pasteModal">
     <form class="modal-card glass" id="pasteForm">
       <div class="modal-title">Play from a link</div>
-      <div class="modal-sub">Paste a Spotify playlist, album or song link.</div>
-      <input id="pasteInput" type="text" placeholder="https://open.spotify.com/playlist/…" autocomplete="off" spellcheck="false">
+      <div class="modal-sub">Paste a Spotify or YouTube playlist, album or song link.</div>
+      <input id="pasteInput" type="text" placeholder="https://open.spotify.com/… or https://youtube.com/…" autocomplete="off" spellcheck="false">
       <div class="modal-actions">
         <button type="button" class="btn ghost" id="pasteCancel">Cancel</button>
         <button type="submit" class="btn">Play</button>
@@ -399,13 +400,20 @@
         <dt><kbd>M</kbd></dt><dd>Mute</dd>
         <dt><kbd>S</kbd></dt><dd>Shuffle</dd>
         <dt><kbd>Q</kbd> / <kbd>L</kbd></dt><dd>Queue / lyrics</dd>
-        <dt><kbd>Ctrl</kbd> + <kbd>V</kbd></dt><dd>Play a pasted Spotify link</dd>
+        <dt><kbd>Ctrl</kbd> + <kbd>V</kbd></dt><dd>Play a pasted Spotify or YouTube link</dd>
         <dt><kbd>Ctrl</kbd> + <kbd>,</kbd></dt><dd>Options</dd>
         <dt><kbd>F10</kbd></dt><dd>Open the menus</dd>
+        <dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd></dt><dd>Mini player</dd>
         <dt><kbd>?</kbd></dt><dd>This sheet</dd>
       </dl>
     </div>
   </div>
+
+  <!-- Mini player (desktop): the same window, small; this layer lets you drag it around -->
+  <div class="mini-drag" data-tauri-drag-region></div>
+  <button class="mini-back" id="miniBack" aria-label="Back to the full player" title="Back to the full player (Esc)">
+    <svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7.5 7.5M4 20l7.5-7.5" /></svg>
+  </button>
 
   <div class="toasts" id="toasts"></div>
 
