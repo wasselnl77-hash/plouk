@@ -234,12 +234,14 @@ pub async fn read_tracks(
     progress: &(dyn Fn(Progress) + Send + Sync),
 ) -> (Vec<Track>, ReadStats) {
     let total = ids.len();
-    let limited = AtomicUsize::new(0);
-    let limited = &limited;
+    // Owned ids and a shared counter: borrowed ones make this future too hard for the Tauri
+    // command machinery to prove Send ("FnOnce is not general enough").
+    let limited = std::sync::Arc::new(AtomicUsize::new(0));
     let mut done: Vec<(usize, Option<Track>)> = Vec::with_capacity(total);
-    let mut reads = stream::iter(ids.iter().enumerate())
-        .map(|(i, id)| async move {
-            (i, entity("track", id, TRIES, limited).await.ok().and_then(|e| single_track(&e)))
+    let mut reads = stream::iter(ids.to_vec().into_iter().enumerate())
+        .map(|(i, id)| {
+            let limited = limited.clone();
+            async move { (i, entity("track", &id, TRIES, &limited).await.ok().and_then(|e| single_track(&e))) }
         })
         .buffer_unordered(PARALLEL);
     while let Some(r) = reads.next().await {
