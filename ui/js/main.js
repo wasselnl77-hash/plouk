@@ -144,6 +144,71 @@ $('loopBtn').addEventListener('click', () => {
   toast(LOOP_SAY[S.loop], 'info', { id: 'loop' });
 });
 
+// ------------------------------------------------------------------ sleep timer
+
+// Lasts for this session only (not saved). The last few seconds fade the volume out, then it pauses
+// and the normal volume comes back. "End of this song" pauses when the song ends (see nextIndex).
+const SLEEP_FADE = 20;
+const SLEEP_OPTS = [
+  { label: 'Off', value: 0 },
+  { label: '15 min', value: 900 },
+  { label: '30 min', value: 1800 },
+  { label: '45 min', value: 2700 },
+  { label: '1 hour', value: 3600 },
+  { label: 'End of song', value: 'song' },
+];
+let sleep = { mode: 'off', secs: 0, endAt: 0 }; // mode: 'off' | 'timed' | 'song'
+let sleepTimer = 0;
+let sleepText = '';
+const sleepValue = () => (sleep.mode === 'song' ? 'song' : sleep.mode === 'timed' ? sleep.secs : 0);
+
+function sleepStop() {
+  clearInterval(sleepTimer);
+  sleepTimer = 0;
+  sleep = { mode: 'off', secs: 0, endAt: 0 };
+  sleepText = '';
+  $('sleepBtn').hidden = true;
+  applyVolume(); // in case the fade had turned it down
+}
+
+function sleepSet(v) {
+  const was = sleep.mode !== 'off';
+  sleepStop();
+  if (!v) {
+    if (was) toast('Sleep timer off', 'info', { id: 'sleep' });
+    return;
+  }
+  sleep = v === 'song' ? { mode: 'song', secs: 0, endAt: 0 } : { mode: 'timed', secs: v, endAt: Date.now() + v * 1000 };
+  sleepTimer = setInterval(sleepTick, 250);
+  sleepTick();
+  const label = SLEEP_OPTS.find((o) => o.value === v).label;
+  toast(v === 'song' ? 'Pausing when this song ends' : `Sleep timer: ${label.toLowerCase()}`, 'info', { id: 'sleep' });
+}
+
+function sleepTick() {
+  let text = 'End of song';
+  if (sleep.mode === 'timed') {
+    const left = (sleep.endAt - Date.now()) / 1000;
+    if (left <= 0) {
+      if (playing) togglePlay(); // pause first, so the volume drop is not heard
+      return sleepStop();
+    }
+    if (left <= SLEEP_FADE) invoke('audio_volume', { volume: (S.muted ? 0 : S.volume) * (left / SLEEP_FADE) });
+    text = fmtTime(Math.ceil(left));
+  }
+  if (text === sleepText) return; // the label only changes once a second
+  sleepText = text;
+  const btn = $('sleepBtn');
+  btn.hidden = false;
+  $('sleepLabel').textContent = text;
+  btn.title = `Sleep timer: ${sleep.mode === 'song' ? 'end of this song' : `${text} left`}. Click to cancel.`;
+}
+
+$('sleepBtn').addEventListener('click', () => {
+  sleepStop();
+  toast('Sleep timer cancelled', 'info', { id: 'sleep' });
+});
+
 // Shuffle only changes the order songs are played in, never the list. Everything is tracked by
 // each song's own key (`k`, so a song that appears twice in a playlist is two songs), never by
 // position, so moving or removing songs in the list cannot point it at the wrong one.
@@ -421,6 +486,13 @@ const menubar = new MenuBar($('menubar'), $('dropdown'), () => {
           value: nearest(S.rate, RATES),
           options: RATES.map((v) => ({ label: `${fmtRate(v)}×`, value: v })),
           onPick: setRate,
+        },
+        {
+          type: 'segment',
+          label: 'Sleep timer',
+          value: sleepValue(),
+          options: SLEEP_OPTS,
+          onPick: sleepSet,
         },
         '-',
         { label: 'Shuffle', kbd: 'S', checked: S.shuffle, action: () => $('shuffleBtn').click() },
@@ -753,6 +825,7 @@ async function playIndex(i, { autoplay = true, start = 0, transition = 'swap' } 
   S.index = i;
   S.position = start;
   col.lastIndex = i;
+  rememberPos(start);
   autoplayIntent = autoplay;
   shNote(track.k);
   pos = start;
@@ -846,6 +919,7 @@ async function crossfadeTo(track, path, secs) {
     col.lastIndex = i;
     shNote(track.k);
     pos = 0;
+    rememberPos(0);
     xfStarted = false;
     queue.setCurrent(i);
     showTrack(track, col, 1);
@@ -873,7 +947,8 @@ async function crossfadeTo(track, path, secs) {
 function onEnded(id) {
   if (id !== deck) return;
   deck = 0;
-  const i = nextIndex(true);
+  const i = nextIndex(true); // -1 when the sleep timer ends with this song
+  if (sleep.mode === 'song') sleepStop();
   if (i >= 0) {
     playIndex(i, { transition: i === S.index ? 'none' : 'swap' });
   } else {
@@ -900,6 +975,7 @@ function togglePlay() {
   }
   if (playing) {
     autoplayIntent = false;
+    rememberPos();
     invoke('audio_pause');
     tt.setPlaying(false);
     tt.hover();
@@ -919,6 +995,7 @@ function togglePlay() {
 function nextIndex(ended = false) {
   const col = current();
   if (!col || S.index < 0) return -1;
+  if (ended && sleep.mode === 'song') return -1; // the sleep timer stops here: no next song, no crossfade
   if (ended && S.loop === 'one') return S.index;
   if (S.shuffle) return shuffleNext(col);
   if (S.index + 1 < col.tracks.length) return S.index + 1;
@@ -949,6 +1026,7 @@ function seekTo(secs) {
   secs = clamp(secs, 0, Math.max(0, d - 0.5));
   pos = secs;
   S.position = secs;
+  rememberPos(secs);
   xfStarted = false;
   showProgress(secs, d);
   tt.setProgress(d ? secs / d : 0);
@@ -994,6 +1072,7 @@ listen('audio', ({ payload: e }) => {
   }
   if (e.deck !== deck) return;
   pos = e.pos;
+  rememberPos();
   if (e.dur > 1) duration = e.dur;
   fmTick();
   if (!scrubbingBar && tt.mode !== 'drag') {
@@ -1095,7 +1174,7 @@ function renderShelf(popId) {
     item.querySelector('.sleeve-name').textContent = col.name;
     item.addEventListener('click', (e) => {
       if (e.target.closest('.sleeve-remove')) return removeCollection(col.id);
-      if (col.id !== S.currentId) openCollection(col.id, { index: col.lastIndex || 0 });
+      if (col.id !== S.currentId) openCollection(col.id, resumeOpts(col));
     });
     shelf.append(item);
     if (col.id === popId) {
@@ -1132,7 +1211,24 @@ function removeCollection(id) {
   save();
 }
 
+/** Where the playing song is, kept on its playlist so switching back can pick up there.
+ *  Stored with the song's key, so a song that was moved still matches and a removed one does not. */
+function rememberPos(secs = pos) {
+  const t = currentTrack();
+  if (t) current().lastPos = { k: t.k, s: secs };
+}
+
+/** Opening a playlist from the shelf: back to its song and position, paused (needle up). */
+function resumeOpts(col) {
+  const i = col.lastIndex || 0;
+  const lp = col.lastPos;
+  const t = col.tracks[i];
+  const start = lp && t && lp.k === t.k ? clamp(lp.s, 0, (t.durationMs || 0) / 1000 - 1) : 0;
+  return { index: i, autoplay: false, start };
+}
+
 function openCollection(id, { index = 0, autoplay = true, cascade = true, start = 0 } = {}) {
+  rememberPos(); // the playlist we are leaving
   const col = S.library.find((c) => c.id === id);
   if (!col) return;
   S.currentId = id;
