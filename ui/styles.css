@@ -876,6 +876,9 @@ input[type='range']::-webkit-slider-thumb {
 .tabs[data-active='lyrics'] .tab-pill { transform: translateX(100%); }
 
 .views { position: relative; flex: 1; min-height: 0; }
+/* Outside the lyrics view, so its edge fade doesn't dim the button. */
+.lyrics-copy { position: absolute; top: 6px; right: 12px; z-index: 2; display: none; }
+.lyrics-view.active.has-text + .lyrics-copy { display: flex; }
 .view {
   position: absolute;
   inset: 0;

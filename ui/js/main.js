@@ -74,6 +74,23 @@ const queue = new Queue($('queueList'), $('queueHead'), {
   onMenu: (i, x, y) => openRowMenu(i, x, y),
 });
 const lyrics = new Lyrics($('lyricsView'), $('lyrics'), { onSeek: (t) => seekTo(t) });
+$('lyricsCopy').addEventListener('click', async () => {
+  const text = lyrics.text;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Older WebKit: copy through a hidden text box.
+    const box = Object.assign(document.createElement('textarea'), { value: text });
+    box.style.cssText = 'position:fixed;opacity:0';
+    document.body.append(box);
+    box.select();
+    const ok = document.execCommand('copy');
+    box.remove();
+    if (!ok) return toast(`Couldn't copy the lyrics`, 'error', { id: 'lyrcopy' });
+  }
+  toast('Lyrics copied', 'info', { id: 'lyrcopy' });
+});
 const warp = new Warp($('warp'), ambient);
 warp.turntable = tt; // lets the warp keep the record turning (see warp.js)
 

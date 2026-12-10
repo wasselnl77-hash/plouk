@@ -96,21 +96,21 @@ Everything is on the [releases page](../../releases).
 **Linux.** On Debian, Ubuntu or Mint, grab the `.deb` and install it:
 
 ```bash
-sudo apt install ./plouk-0.3.5-linux-amd64.deb
+sudo apt install ./plouk-0.3.6-linux-amd64.deb
 ```
 
 On openSUSE or Fedora, grab the `.rpm`. It isn't signed by a repository, so
 openSUSE needs to be told that's okay:
 
 ```bash
-sudo zypper install --allow-unsigned-rpm ./plouk-0.3.5-linux-x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./plouk-0.3.6-linux-x86_64.rpm
 ```
 
-On Fedora it's `sudo dnf install ./plouk-0.3.5-linux-x86_64.rpm`.
+On Fedora it's `sudo dnf install ./plouk-0.3.6-linux-x86_64.rpm`.
 
 Anywhere else, the `.AppImage` works too: make it executable and run it.
 
-**Windows.** Run `plouk-0.3.5-windows-x64-setup.exe`. The installer isn't
+**Windows.** Run `plouk-0.3.6-windows-x64-setup.exe`. The installer isn't
 signed yet, so Windows SmartScreen may warn you: click **More info**, then
 **Run anyway**. Windows 10 and 11 are supported.
 

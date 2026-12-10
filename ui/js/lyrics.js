@@ -24,6 +24,7 @@ export class Lyrics {
     this.active = -1;
     this.manual = 0;
     this.manualTimer = 0;
+    this.text = ''; // the words as plain text, for the copy button
     scrollEl.addEventListener('click', (e) => {
       const el = e.target.closest('.lyric');
       if (el && this.lines.length) this.onSeek(this.lines[+el.dataset.i].t);
@@ -45,7 +46,14 @@ export class Lyrics {
     );
   }
 
+  /** Remembers the words for copying, and shows the copy button only when there are some. */
+  setText(text) {
+    this.text = text.trim();
+    this.view.classList.toggle('has-text', !!this.text);
+  }
+
   message(title, sub = '', cls = '') {
+    this.setText('');
     this.lines = [];
     this.els = [];
     this.active = -1;
@@ -67,6 +75,7 @@ export class Lyrics {
   set(result) {
     if (result?.synced) {
       this.lines = parseLrc(result.synced);
+      this.setText(this.lines.map((l) => l.text).join('\n').replace(/\n{2,}/g, '\n\n'));
       this.scroll.className = 'lyrics-scroll';
       this.scroll.innerHTML = '';
       const frag = document.createDocumentFragment();
@@ -94,6 +103,7 @@ export class Lyrics {
       this.scroll.className = 'lyrics-scroll plain';
       this.scroll.innerHTML = '<div class="plain-note">Not synced · scroll to read</div><div class="plain-text"></div>';
       this.scroll.querySelector('.plain-text').textContent = result.plain;
+      this.setText(result.plain);
       return;
     }
     if (result?.instrumental) this.message('Instrumental', 'No words — just listen.');
