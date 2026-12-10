@@ -327,6 +327,39 @@ document.addEventListener('pointerdown', (e) => {
 });
 window.addEventListener('keydown', (e) => e.key === 'Escape' && (showFxMenu(false), showRowMenu(false)));
 
+// Bass and treble, in dB (-12 to +12): two global knobs like an old amp, not tied to a song. They
+// ride along in the saved state (S.bass / S.treble) and go to the engine's tone stage.
+S.bass ??= 0;
+S.treble ??= 0;
+const fmtDb = (v) => (v > 0 ? `+${v} dB` : v < 0 ? `−${-v} dB` : 'Flat');
+function applyTone() {
+  invoke('audio_tone', { bass: S.bass, treble: S.treble }).catch(() => {});
+  $('toneBtn').classList.toggle('off', !S.bass && !S.treble);
+  for (const k of ['bass', 'treble']) {
+    $(`${k}Value`).textContent = fmtDb(S[k]);
+    $(`${k}Range`).value = S[k];
+    $(`${k}Range`).style.setProperty('--fill', `${((S[k] + 12) / 24) * 100}%`);
+    $(`${k}Reset`).disabled = !S[k];
+  }
+  options.renderTone?.();
+  save();
+}
+function setTone(k, v) {
+  S[k] = clamp(Math.round(v), -12, 12);
+  applyTone();
+}
+for (const k of ['bass', 'treble']) {
+  $(`${k}Range`).addEventListener('input', (e) => setTone(k, +e.target.value));
+  $(`${k}Reset`).addEventListener('click', () => setTone(k, 0));
+}
+function openTone() {
+  if (!$('toneWrap').offsetParent) return options.open(); // narrow window: no button, so Options
+  const wrap = $('toneBtn').closest('.pop-wrap');
+  closePopovers(wrap);
+  wrap.querySelector('.popover').classList.add('open');
+  $('toneBtn').classList.add('open');
+}
+
 async function clearCache() {
   const freed = await invoke('clear_cache');
   prepared.clear();
@@ -364,6 +397,7 @@ const options = new Options($('options'), {
   toast: (...a) => toast(...a),
   setSetting,
   setCrossfade,
+  setTone,
   clearCache,
   clearLibrary,
   beforeOpen: () => {
@@ -426,6 +460,7 @@ const menubar = new MenuBar($('menubar'), $('dropdown'), () => {
         { label: 'Shuffle', kbd: 'S', checked: S.shuffle, action: () => $('shuffleBtn').click() },
         { label: 'Mute', kbd: 'M', checked: S.muted, action: () => $('muteBtn').click() },
         { label: 'Even out volume', checked: S.settings.normalize, action: () => setSetting('normalize', !S.settings.normalize) },
+        { label: 'Bass and treble…', action: openTone },
       ],
     },
     {
@@ -1306,6 +1341,12 @@ listen('read-progress', ({ payload: p }) => {
   });
 });
 
+// A big drop of song links from the Spotify app is read one song at a time (see spotify.rs).
+listen('track-progress', ({ payload: p }) => {
+  if (!toasts.has('read')) return;
+  toast(`Reading songs… ${p.count}/${p.total}`, 'info', { id: 'read', sticky: true, progress: p.total ? p.count / p.total : undefined });
+});
+
 async function loadFromText(text, point) {
   menubar.close();
   if (options.isOpen) options.close();
@@ -1324,6 +1365,10 @@ async function loadFromText(text, point) {
     return;
   }
   dismissToast(t, 'read');
+  if (col.skipped) {
+    toast(`${col.skipped} song${col.skipped === 1 ? '' : 's'} couldn't be read and ${col.skipped === 1 ? 'was' : 'were'} skipped`, 'error', { ttl: 7000 });
+    delete col.skipped;
+  }
   ensureKeys(col);
   const existing = S.library.findIndex((c) => c.id === col.id);
   if (existing >= 0) {
@@ -1678,6 +1723,7 @@ async function boot() {
   setLoop(S.loop);
   setShuffle(S.shuffle, { quiet: true });
   setRate(S.rate || 1);
+  applyTone();
   setTimeout(checkUpdates, 20000);
   setInterval(checkUpdates, 6 * 3600 * 1000);
   renderXf();

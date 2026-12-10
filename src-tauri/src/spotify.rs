@@ -5,8 +5,11 @@
 use std::{
     collections::{hash_map::DefaultHasher, HashMap},
     hash::{Hash, Hasher},
-    sync::{Mutex, OnceLock},
-    time::Duration,
+    sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Mutex, OnceLock,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use futures::{stream, StreamExt};
@@ -16,6 +19,13 @@ use serde_json::Value;
 const BROWSER_UA: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const KINDS: [&str; 3] = ["playlist", "album", "track"];
+/// Songs read from one drop. Spotify's embed answers one song at a time, so this keeps a drop
+/// to a couple of minutes; anything past it is counted as skipped.
+const MAX_DROPPED: usize = 1000;
+/// Song requests in flight at once: enough to be quick, few enough not to be rate limited.
+const PARALLEL: usize = 4;
+/// Tries per song (the first plus retries with a growing wait).
+const TRIES: usize = 4;
 
 pub fn http() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -52,6 +62,27 @@ pub struct Collection {
     pub cover: Option<String>,
     pub url: Option<String>,
     pub tracks: Vec<Track>,
+    /// Songs of a big drop that couldn't be read (the app tells the user, then drops this).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub skipped: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// How far a big drop has got, sent to the app as a "track-progress" event.
+#[derive(Serialize, Clone, Copy)]
+pub struct Progress {
+    pub count: usize,
+    pub total: usize,
+}
+
+#[derive(Default)]
+pub struct ReadStats {
+    pub skipped: usize,
+    /// Answers of HTTP 429 along the way (they are retried).
+    pub rate_limited: usize,
 }
 
 /// Pulls every (kind, id) pair out of dropped/pasted text, in order, without duplicates.
@@ -95,29 +126,60 @@ fn net(e: reqwest::Error) -> String {
     }
 }
 
-async fn entity(kind: &str, id: &str) -> Result<Value, String> {
+/// Why one request failed: worth another try (with how long Spotify asked us to wait), or final.
+enum Fail {
+    Retry(String, Option<Duration>),
+    Final(String),
+}
+
+async fn entity_once(kind: &str, id: &str, limited: &AtomicUsize) -> Result<Value, Fail> {
     let url = format!("https://open.spotify.com/embed/{kind}/{id}");
-    let html = http()
-        .get(&url)
-        .send()
-        .await
-        .map_err(net)?
-        .error_for_status()
-        .map_err(|e| match e.status().map(|s| s.as_u16()) {
-            Some(404) => "That playlist is private or doesn't exist".to_string(),
-            _ => net(e),
-        })?
-        .text()
-        .await
-        .map_err(net)?;
+    let res = http().get(&url).send().await.map_err(|e| Fail::Retry(net(e), None))?;
+    let status = res.status();
+    if status.as_u16() == 429 {
+        limited.fetch_add(1, Relaxed);
+        let wait = res
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        return Err(Fail::Retry("Spotify is asking for a short break".into(), wait));
+    }
+    if status.as_u16() == 404 {
+        return Err(Fail::Final("That playlist is private or doesn't exist".into()));
+    }
+    if !status.is_success() {
+        let msg = format!("Spotify answered {status}");
+        return Err(if status.is_server_error() { Fail::Retry(msg, None) } else { Fail::Final(msg) });
+    }
+    let html = res.text().await.map_err(|e| Fail::Retry(net(e), None))?;
     let marker = r#"<script id="__NEXT_DATA__" type="application/json">"#;
-    let start = html.find(marker).ok_or("Spotify changed its page format")? + marker.len();
-    let end = start + html[start..].find("</script>").ok_or("Spotify changed its page format")?;
-    let v: Value = serde_json::from_str(&html[start..end]).map_err(|_| "Couldn't read Spotify's data")?;
+    let start = html.find(marker).ok_or_else(|| Fail::Final("Spotify changed its page format".into()))? + marker.len();
+    let end = start + html[start..].find("</script>").ok_or_else(|| Fail::Final("Spotify changed its page format".into()))?;
+    let v: Value =
+        serde_json::from_str(&html[start..end]).map_err(|_| Fail::Final("Couldn't read Spotify's data".into()))?;
     v.pointer("/props/pageProps/state/data/entity")
         .filter(|e| !e.is_null())
         .cloned()
-        .ok_or_else(|| "That playlist is private or unavailable".to_string())
+        .ok_or_else(|| Fail::Final("That playlist is private or unavailable".into()))
+}
+
+/// Reads a page of the embed, trying again with a growing wait on rate limits and network errors.
+async fn entity(kind: &str, id: &str, tries: usize, limited: &AtomicUsize) -> Result<Value, String> {
+    let mut wait = Duration::from_millis(1000);
+    for attempt in 1..=tries.max(1) {
+        match entity_once(kind, id, limited).await {
+            Ok(v) => return Ok(v),
+            Err(Fail::Final(m)) => return Err(m),
+            Err(Fail::Retry(m, _)) if attempt == tries => return Err(m),
+            Err(Fail::Retry(_, asked)) => {
+                tokio::time::sleep(asked.unwrap_or(wait).min(Duration::from_secs(20))).await;
+                wait *= 2;
+            }
+        }
+    }
+    Err("Couldn't reach Spotify".into())
 }
 
 fn best_image(e: &Value) -> Option<String> {
@@ -165,35 +227,93 @@ fn single_track(e: &Value) -> Option<Track> {
     })
 }
 
-pub async fn fetch(input: &str) -> Result<Collection, String> {
+/// Reads many songs, a few at a time and in the order given. Songs that still fail after the
+/// retries are left out and counted. `progress` hears about every song as it finishes.
+pub async fn read_tracks(
+    ids: &[String],
+    progress: &(dyn Fn(Progress) + Send + Sync),
+) -> (Vec<Track>, ReadStats) {
+    let total = ids.len();
+    let limited = AtomicUsize::new(0);
+    let limited = &limited;
+    let mut done: Vec<(usize, Option<Track>)> = Vec::with_capacity(total);
+    let mut reads = stream::iter(ids.iter().enumerate())
+        .map(|(i, id)| async move {
+            (i, entity("track", id, TRIES, limited).await.ok().and_then(|e| single_track(&e)))
+        })
+        .buffer_unordered(PARALLEL);
+    while let Some(r) = reads.next().await {
+        done.push(r);
+        progress(Progress { count: done.len(), total });
+    }
+    done.sort_by_key(|(i, _)| *i);
+    let tracks: Vec<Track> = done.into_iter().filter_map(|(_, t)| t).collect();
+    let stats = ReadStats { skipped: total - tracks.len(), rate_limited: limited.load(Relaxed) };
+    (tracks, stats)
+}
+
+/// Today's date like "10 Dec 2026" (UTC; no date crate needed).
+fn today() -> String {
+    let days = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
+    // Days since 1970-01-01 to a calendar date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{day} {} {year}", MONTHS[month as usize - 1])
+}
+
+pub async fn fetch(input: &str, progress: &(dyn Fn(Progress) + Send + Sync)) -> Result<Collection, String> {
     let refs = parse_refs(input);
     let (kind, id) = refs.first().cloned().ok_or("That doesn't look like a Spotify link")?;
+    let dropped: Vec<String> = refs.iter().filter(|(k, _)| k == "track").map(|(_, i)| i.clone()).collect();
 
-    if kind == "track" {
-        // One or more songs dragged out of Spotify: make a small ad-hoc collection.
-        let ids: Vec<String> = refs.into_iter().filter(|(k, _)| k == "track").map(|(_, i)| i).take(300).collect();
-        let tracks: Vec<Track> = stream::iter(ids.clone())
-            .map(|id| async move { entity("track", &id).await.ok().and_then(|e| single_track(&e)) })
-            .buffered(6)
-            .filter_map(|t| async move { t })
-            .collect()
-            .await;
+    if kind == "track" || dropped.len() > 1 {
+        // Songs dragged out of Spotify (Ctrl+A in a playlist gives one link per song): make an
+        // ad-hoc collection. The embed only lists 100 songs of a playlist, but one song's page
+        // always works, so this is how bigger playlists get in.
+        let excess = dropped.len().saturating_sub(MAX_DROPPED);
+        let ids: Vec<String> = dropped.into_iter().take(MAX_DROPPED).collect();
+        // If the drop also names a playlist or album, borrow its name and cover (best effort).
+        let named = match refs.iter().find(|(k, _)| k != "track") {
+            Some((k, i)) => entity(k, i, 1, &AtomicUsize::new(0)).await.ok(),
+            None => None,
+        };
+        let (tracks, stats) = read_tracks(&ids, progress).await;
         let first = tracks.first().ok_or("Couldn't read those songs from Spotify")?.clone();
         let mut h = DefaultHasher::new();
         ids.hash(&mut h);
         let single = tracks.len() == 1;
+        let title = named.as_ref().and_then(|e| e["name"].as_str().or(e["title"].as_str())).map(String::from);
         return Ok(Collection {
             id: if single { format!("track:{}", first.id) } else { format!("tracks:{:x}", h.finish()) },
             kind: "tracks".into(),
-            name: if single { first.title.clone() } else { format!("{} dropped songs", tracks.len()) },
-            subtitle: if single { first.artist.clone() } else { "Dropped from Spotify".into() },
-            cover: first.art.clone(),
+            name: if single {
+                first.title.clone()
+            } else {
+                title.clone().unwrap_or_else(|| format!("{} songs · {}", tracks.len(), today()))
+            },
+            subtitle: if single {
+                first.artist.clone()
+            } else if title.is_some() {
+                format!("{} songs, dropped from Spotify", tracks.len())
+            } else {
+                "Dropped from Spotify".into()
+            },
+            cover: named.as_ref().and_then(best_image).or_else(|| first.art.clone()),
             url: single.then(|| format!("https://open.spotify.com/track/{}", first.id)),
+            skipped: stats.skipped + excess,
             tracks,
         });
     }
 
-    let e = entity(&kind, &id).await?;
+    let e = entity(&kind, &id, TRIES, &AtomicUsize::new(0)).await?;
     let cover = best_image(&e);
     let album_art = if kind == "album" { cover.clone() } else { None };
     let tracks: Vec<Track> = e["trackList"]
@@ -211,6 +331,7 @@ pub async fn fetch(input: &str) -> Result<Collection, String> {
         kind,
         cover,
         tracks,
+        skipped: 0,
     })
 }
 
@@ -230,7 +351,26 @@ pub async fn track_art(id: &str) -> Result<Option<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_refs;
+    use super::{parse_refs, today};
+
+    #[test]
+    fn a_big_drop_keeps_every_song_in_order() {
+        // Ctrl+A in the Spotify app drags one link per song, in both text/plain and text/uri-list.
+        let ids: Vec<String> = (0..320).map(|i| format!("{i:022}")).collect();
+        let list: String = ids.iter().map(|i| format!("https://open.spotify.com/track/{i}\n")).collect();
+        let drop = format!("{list}\n{list}");
+        let refs = parse_refs(&drop);
+        assert_eq!(refs.len(), 320);
+        assert!(refs.iter().zip(&ids).all(|((k, i), want)| k == "track" && i == want));
+    }
+
+    #[test]
+    fn today_looks_like_a_date() {
+        let d = today();
+        let parts: Vec<&str> = d.split(' ').collect();
+        assert_eq!(parts.len(), 3, "{d}");
+        assert!(parts[2].parse::<u32>().unwrap() >= 2025, "{d}");
+    }
 
     #[test]
     fn parses_spotify_drops() {

@@ -247,6 +247,7 @@ fn build(link: &Link, listing: Listing) -> Result<Collection, String> {
             cover: first.art.clone(),
             url: Some(format!("https://www.youtube.com/playlist?list={list}")),
             tracks,
+            skipped: 0,
         },
         _ => {
             let id = first.yt_id.clone().unwrap_or_default();
@@ -258,6 +259,7 @@ fn build(link: &Link, listing: Listing) -> Result<Collection, String> {
                 cover: first.art.clone(),
                 url: Some(format!("https://www.youtube.com/watch?v={id}")),
                 tracks: vec![first],
+                skipped: 0,
             }
         }
     })

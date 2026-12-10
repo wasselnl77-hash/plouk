@@ -20,7 +20,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
 
-use crate::{decode::FileSource, loudness, pitch::Pitch};
+use crate::{
+    decode::FileSource,
+    loudness,
+    pitch::Pitch,
+    tone::{Tone, ToneGains},
+};
 
 const TICK: Duration = Duration::from_millis(10);
 const EMIT_EVERY: Duration = Duration::from_millis(33);
@@ -40,6 +45,8 @@ pub enum Cmd {
     Rate(f32),
     /// Pitch shift in semitones, on top of the rate (see pitch.rs).
     Pitch(f32),
+    /// Bass and treble in dB, like an old amp's two knobs (see tone.rs).
+    Tone { bass: f32, treble: f32 },
     Normalize(bool),
     Stop,
 }
@@ -257,6 +264,8 @@ struct Audio {
     rate: Ramp,
     /// Shared with every deck's pitch stage.
     pitch: Arc<AtomicU32>,
+    /// Shared with every deck's tone stage.
+    tone: Arc<ToneGains>,
     pausing_until: Option<Instant>,
     next_id: u64,
     last_emit: Instant,
@@ -277,6 +286,7 @@ impl Audio {
             speed: Ramp::hold(1.0),
             rate: Ramp::hold(1.0),
             pitch: Arc::new(AtomicU32::new(0f32.to_bits())),
+            tone: Arc::new(ToneGains::default()),
             pausing_until: None,
             next_id: 1,
             last_emit: Instant::now(),
@@ -325,6 +335,7 @@ impl Audio {
             }
             Cmd::Volume(v) => self.volume = v.clamp(0.0, 1.0),
             Cmd::Pitch(semitones) => self.pitch.store(semitones.clamp(-24.0, 24.0).to_bits(), Relaxed),
+            Cmd::Tone { bass, treble } => self.tone.set(bass, treble),
             Cmd::Rate(r) => {
                 self.rate = Ramp::new(self.rate.value(now), r.clamp(0.5, 2.0), Duration::from_millis(250), Shape::Smooth)
             }
@@ -355,7 +366,10 @@ impl Audio {
         let duration = decoder.total_duration().map(|d| d.as_secs_f64()).unwrap_or(0.0);
         let levels = Arc::new(Levels::default());
         let position = Arc::new(AtomicU64::new(0f64.to_bits()));
-        let source = Pitch::new(Meter::new(decoder, levels.clone()), self.pitch.clone(), position.clone());
+        let source = Tone::new(
+            Pitch::new(Meter::new(decoder, levels.clone()), self.pitch.clone(), position.clone()),
+            self.tone.clone(),
+        );
         let sink = Sink::try_new(&handle).map_err(|e| format!("Audio output error: {e}"))?;
         sink.set_volume(0.0);
         sink.append(source);

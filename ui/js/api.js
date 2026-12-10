@@ -85,9 +85,19 @@ let mockState = null;
 
 async function mockInvoke(cmd, args = {}) {
   switch (cmd) {
-    case 'fetch_collection':
+    case 'fetch_collection': {
+      // Many song links at once (a Ctrl+A drag from Spotify): count up like the real reader.
+      const n = (args.input?.match(/\/track\//g) || []).length;
+      if (n > 2) {
+        for (let i = 1; i <= n; i++) {
+          emit('track-progress', { count: i, total: n });
+          await wait(25);
+        }
+        return { ...structuredClone(DEMO), id: `tracks:mock${n}`, kind: 'tracks', name: `${n - 2} songs · 10 Dec 2026`, skipped: 2 };
+      }
       await wait(450);
       return structuredClone(DEMO);
+    }
     case 'track_art':
       return ART[0];
     case 'prepare_track':
@@ -151,6 +161,7 @@ async function mockInvoke(cmd, args = {}) {
       await wait(1200);
       return 'mock';
     case 'audio_pitch':
+    case 'audio_tone':
       return null;
     case 'update_check':
       return location.search.includes('update') ? { version: '0.3.0', installed: true } : null;

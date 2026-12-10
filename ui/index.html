@@ -193,6 +193,18 @@
           <div class="pop-hint" id="fxHint"></div>
         </div>
       </div>
+      <div class="pop-wrap" id="toneWrap">
+        <button class="chip icon off" id="toneBtn" aria-label="Bass and treble" title="Bass and treble">
+          <svg viewBox="0 0 24 24"><path d="M4 8h8.5M17.5 8H20M4 16h2.5M11.5 16H20" /><circle cx="15" cy="8" r="2.5" /><circle cx="9" cy="16" r="2.5" /></svg>
+        </button>
+        <div class="popover glass" id="tonePop">
+          <div class="pop-row"><span>Bass</span><span class="pop-val"><b id="bassValue">Flat</b><button class="pop-reset" id="bassReset" aria-label="Reset bass">Reset</button></span></div>
+          <input type="range" id="bassRange" min="-12" max="12" step="1" value="0">
+          <div class="pop-row pop-gap"><span>Treble</span><span class="pop-val"><b id="trebleValue">Flat</b><button class="pop-reset" id="trebleReset" aria-label="Reset treble">Reset</button></span></div>
+          <input type="range" id="trebleRange" min="-12" max="12" step="1" value="0">
+          <div class="pop-hint">Two knobs like an old amp. They stay for every song.</div>
+        </div>
+      </div>
       <div class="pop-wrap">
         <button class="chip" id="xfBtn" aria-label="Crossfade">
           <svg viewBox="0 0 24 24"><path d="M3 7c6 0 6 10 12 10h6M3 17c6 0 6-10 12-10h6" /></svg>
@@ -270,6 +282,14 @@
             <div class="opt-row">
               <div class="opt-text"><div class="opt-label">Crossfade</div><div class="opt-desc">Blend the end of each song into the next one.</div></div>
               <div class="opt-ctl"><input type="range" id="oXf" min="0" max="12" step="1"><span class="opt-value" id="oXfVal">6 s</span></div>
+            </div>
+            <div class="opt-row">
+              <div class="opt-text"><div class="opt-label">Bass</div><div class="opt-desc">Like the bass knob on an old amp. Stays on for every song.</div></div>
+              <div class="opt-ctl"><input type="range" id="oBass" min="-12" max="12" step="1"><span class="opt-value" id="oBassVal">Flat</span></div>
+            </div>
+            <div class="opt-row">
+              <div class="opt-text"><div class="opt-label">Treble</div><div class="opt-desc">And the treble knob. Double-click a slider to put it back to flat.</div></div>
+              <div class="opt-ctl"><input type="range" id="oTreble" min="-12" max="12" step="1"><span class="opt-value" id="oTrebleVal">Flat</span></div>
             </div>
             <div class="opt-row">
               <div class="opt-text"><div class="opt-label">Even out volume</div><div class="opt-desc">Loud and quiet songs play at the same level. Each song is measured once.</div></div>

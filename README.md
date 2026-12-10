@@ -48,7 +48,8 @@ So that's what it is. A turntable, a queue, and not much else.
 - **Play it your way.** Loop a song or the whole playlist, shuffle it (every
   song plays once before any repeats, and Previous goes back through what you
   really heard), and slow songs down or speed them up while they play, like a
-  turntable's pitch control.
+  turntable's pitch control. Bass and treble knobs work like the ones on an old
+  amp.
 - **Your queue, your order.** Drag a song to a new spot (on a phone, press and
   hold, then drag). Right-click a song, or press and hold and let go, to play
   it next or remove it; removing has an Undo.
@@ -183,7 +184,10 @@ On a Mac, use ⌘ instead of Ctrl.
 
 - Spotify's public page only shows the first 100 songs of a playlist, and
   private playlists can't be read. YouTube playlists have no such limit, but
-  private ones still can't be read.
+  private ones still can't be read. On a laptop, to bring in a longer Spotify
+  playlist: open it in the Spotify app, press Ctrl + A to select every song,
+  and drag them all into Plouk. They're read one by one, so 300 songs take a
+  minute or so.
 - We build and test Plouk on openSUSE Tumbleweed (KDE, Wayland), Linux Mint
   (Cinnamon, X11) and on Android, phone and tablet sizes. The Windows and Mac versions are built on GitHub's
   machines, but we haven't had a real Windows PC or Mac to try them on yet.

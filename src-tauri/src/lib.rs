@@ -8,6 +8,7 @@ mod pitch;
 mod resolver;
 mod snapshot;
 mod spotify;
+mod tone;
 mod updater;
 mod youtube;
 
@@ -197,10 +198,14 @@ async fn fetch_collection(
     resolver: State<'_, Arc<Resolver>>,
     input: String,
 ) -> Result<spotify::Collection, String> {
+    use tauri::Emitter;
     if spotify::parse_refs(&input).is_empty() && youtube::parse_link(&input).is_some() {
         return youtube::fetch(&app, resolver.inner(), &input).await;
     }
-    spotify::fetch(&input).await
+    spotify::fetch(&input, &|p| {
+        let _ = app.emit("track-progress", p);
+    })
+    .await
 }
 
 #[tauri::command]
@@ -269,6 +274,11 @@ fn audio_rate(engine: State<'_, Engine>, rate: f32) {
 #[tauri::command]
 fn audio_pitch(engine: State<'_, Engine>, semitones: f32) {
     engine.send(Cmd::Pitch(semitones));
+}
+
+#[tauri::command]
+fn audio_tone(engine: State<'_, Engine>, bass: f32, treble: f32) {
+    engine.send(Cmd::Tone { bass, treble });
 }
 
 #[tauri::command]
@@ -573,6 +583,7 @@ pub fn run() {
             audio_volume,
             audio_rate,
             audio_pitch,
+            audio_tone,
             audio_stop,
             media_meta,
             media_playback,

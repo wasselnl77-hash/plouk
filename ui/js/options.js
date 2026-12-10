@@ -100,6 +100,18 @@ export class Options {
       renderXf();
     });
     this.renderXf = renderXf;
+    // Bass and treble: the player bar has no room for their button on phones and narrow windows.
+    const tones = ['Bass', 'Treble'].map((K) => {
+      const k = K.toLowerCase(), el = $(`o${K}`);
+      el.addEventListener('input', () => ctx.setTone(k, +el.value));
+      el.addEventListener('dblclick', () => ctx.setTone(k, 0));
+      return () => {
+        el.value = S[k];
+        el.style.setProperty('--fill', `${((S[k] + 12) / 24) * 100}%`);
+        $(`o${K}Val`).textContent = S[k] ? `${S[k] > 0 ? '+' : '−'}${Math.abs(S[k])} dB` : 'Flat';
+      };
+    });
+    this.renderTone = () => tones.forEach((f) => f());
     // On/off settings, re-read from S.settings every time the panel opens (see refresh).
     const flags = { oNorm: 'normalize', oAutoplay: 'autoplay', oAutoUpdate: 'autoUpdate', oWarp: 'warp', oLite: 'lite', oDiscord: 'discord', oTexture: 'texture' };
     this.flags = Object.entries(flags).map(([id, key]) => [key, toggle($(id), S.settings[key], (v) => ctx.setSetting(key, v))]);
@@ -237,6 +249,7 @@ export class Options {
     const S = this.ctx.S;
     this.refreshLastfm();
     this.renderXf();
+    this.renderTone();
     this.flags.forEach(([key, t]) => t.set(!!S.settings[key]));
     this.launchVol.select(S.settings.launchVolume, true);
     this.closeSeg.select(S.settings.closeAction, true);
