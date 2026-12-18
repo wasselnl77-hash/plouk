@@ -1645,7 +1645,8 @@ $('xfRange').addEventListener('input', (e) => {
   save();
 });
 document.addEventListener('pointerdown', (e) => {
-  if (!e.target.closest('.pop-wrap')) closePopovers();
+  // The song menu handles its own outside clicks; closing it here ate every click on its items.
+  if (!e.target.closest('.pop-wrap, #rowMenu')) closePopovers();
 });
 
 // tabs
