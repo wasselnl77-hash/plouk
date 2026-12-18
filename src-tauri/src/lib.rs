@@ -140,6 +140,60 @@ fn set_cache_limit(resolver: State<'_, Arc<Resolver>>, bytes: u64) {
     resolver.set_cache_limit(bytes);
 }
 
+/// Where saved songs go: a "Plouk" folder in the user's Downloads.
+fn saved_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    if cfg!(mobile) {
+        return Err("Saving songs is for computers for now".into());
+    }
+    Ok(app.path().download_dir().map_err(|e| e.to_string())?.join("Plouk"))
+}
+
+/// Keeps a copy of a song as "Artist - Title.<format>" in Downloads/Plouk, in whatever format
+/// it was fetched in (usually m4a or opus). Never overwrites: a clash gets " (2)", " (3)"...
+#[tauri::command]
+async fn save_song(app: AppHandle, resolver: State<'_, Arc<Resolver>>, track: TrackReq) -> Result<String, String> {
+    let dir = saved_dir(&app)?;
+    let name = format!("{} - {}", track.artist, track.title);
+    let src = std::path::PathBuf::from(resolver.inner().clone().prepare(track).await?.path);
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("m4a").to_string();
+    // Characters no file system likes, and no leading dots or overlong names.
+    let mut base: String = name
+        .chars()
+        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
+        .collect::<String>()
+        .trim()
+        .trim_start_matches('.')
+        .chars()
+        .take(150)
+        .collect();
+    if base.is_empty() {
+        base = "Song".into();
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut dest = dir.join(format!("{base}.{ext}"));
+    let mut n = 2;
+    while dest.exists() {
+        dest = dir.join(format!("{base} ({n}).{ext}"));
+        n += 1;
+    }
+    std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+/// Opens the Downloads/Plouk folder in the file manager.
+#[tauri::command]
+fn open_saved_dir(app: AppHandle) -> Result<(), String> {
+    let dir = saved_dir(&app)?;
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener).arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn open_cache_dir(resolver: State<'_, Arc<Resolver>>) -> Result<(), String> {
     let opener = if cfg!(target_os = "macos") {
@@ -607,6 +661,8 @@ pub fn run() {
             clear_cache,
             set_cache_limit,
             open_cache_dir,
+            save_song,
+            open_saved_dir,
             update_engine,
             update_check,
             update_apply,

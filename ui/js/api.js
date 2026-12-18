@@ -103,6 +103,11 @@ async function mockInvoke(cmd, args = {}) {
     case 'prepare_track':
       await wait(500 + Math.random() * 600);
       return { path: `mock:${args.track.id}:${args.track.durationMs}` };
+    case 'save_song':
+      await wait(400);
+      return `/home/you/Downloads/Plouk/${args.track.artist} - ${args.track.title}.m4a`;
+    case 'open_saved_dir':
+      return null;
     case 'engine_state':
       return { state: 'ready', version: 'mock' };
     case 'lyrics':

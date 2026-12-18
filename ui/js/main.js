@@ -1386,7 +1386,25 @@ function playNext(i) {
   toast(`“${track.title}” plays next`, 'info', { id: 'playnext' });
 }
 
-// Right-click (or press and hold, then let go) a song: Play next, Remove.
+/** Keeps a copy of the song in Downloads/Plouk (desktop only). */
+async function saveSong(track) {
+  const id = `save:${track.k}`;
+  toast(`Saving “${track.title}”…`, 'info', { id, sticky: true });
+  try {
+    const req = { id: track.id, title: track.title, artist: track.artist, durationMs: track.durationMs, ytId: track.ytId };
+    const path = await invoke('save_song', { track: req });
+    const name = path.split(/[\\/]/).pop();
+    toast(`Saved “${name}” in Downloads/Plouk`, 'info', {
+      id,
+      ttl: 6000,
+      action: { label: 'Show', run: () => invoke('open_saved_dir').catch(() => {}) },
+    });
+  } catch (e) {
+    toast(`Couldn't save “${track.title}” — ${String(e).slice(0, 120)}`, 'error', { id });
+  }
+}
+
+// Right-click (or press and hold, then let go) a song: Play next, Save, Remove.
 const rowMenu = $('rowMenu');
 let rowMenuKey = null;
 function showRowMenu(on, x = 0, y = 0, touch = false) {
@@ -1408,6 +1426,7 @@ function openRowMenu(i, x, y) {
   rowMenu.querySelector('.ctx-title').textContent = track.title;
   const alreadyNext = S.shuffle ? sh.up[0] === track.k : i === S.index + 1;
   rowMenu.querySelector('[data-act="next"]').classList.toggle('disabled', S.index < 0 || i === S.index || alreadyNext);
+  rowMenu.querySelector('[data-act="save"]').hidden = !!PLAT.mobile;
   showRowMenu(true, x, y, queue.lastType !== 'mouse');
 }
 rowMenu.addEventListener('click', (e) => {
@@ -1417,6 +1436,7 @@ rowMenu.addEventListener('click', (e) => {
   const i = current()?.tracks.findIndex((t) => t.k === rowMenuKey) ?? -1;
   if (i < 0) return;
   if (act === 'next') playNext(i);
+  else if (act === 'save') saveSong(current().tracks[i]);
   else removeTrack(i);
 });
 document.addEventListener('pointerdown', (e) => {
