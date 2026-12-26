@@ -49,6 +49,7 @@ let playToken = 0;
 let xfStarted = false;
 let failStreak = 0;
 let platter = null; // key of the song whose record is on the turntable
+let cancelled = false; // the user stopped a song while it was still loading
 let seekN = 0; // counts seeks; positions from before the latest one are ignored
 let xfFailed = null; // key of a song that couldn't be crossfaded into, so it isn't tried over and over
 let autoplayIntent = false; // the current song is playing, or is about to
@@ -894,6 +895,7 @@ async function playIndex(i, { autoplay = true, start = 0, transition = 'swap' } 
   col.lastIndex = i;
   rememberPos(start);
   autoplayIntent = autoplay;
+  cancelled = false;
   shNote(track.k);
   pos = start;
   queue.setCurrent(i);
@@ -954,7 +956,7 @@ async function playIndex(i, { autoplay = true, start = 0, transition = 'swap' } 
   await within(tt.needleDown(duration ? start / duration : 0), 2500);
   if (token !== playToken) return;
   try {
-    const load = () => invoke('audio_load', { path, start, autoplay: true });
+    const load = () => invoke('audio_load', { path, start: S.position, autoplay: true }); // S.position: it may have been moved while loading
     const res = await load().catch(async () => {
       // The file may be gone (the cache was trimmed or cleared): get it again, once.
       prepared.delete(track.id);
@@ -962,7 +964,10 @@ async function playIndex(i, { autoplay = true, start = 0, transition = 'swap' } 
       if (token !== playToken) throw 'replaced';
       return load();
     });
-    if (token !== playToken) return;
+    if (token !== playToken) {
+      if (cancelled) invoke('audio_stop'); // stopped at the very last moment
+      return;
+    }
     deck = res.deck;
     setLength(res.duration, track, col, art);
     tt.setPlaying(true);
@@ -1070,8 +1075,9 @@ function togglePlay() {
     return;
   }
   if (loadingSong()) {
-    // Still loading: this is "never mind". The song stays on the platter, paused at its start.
+    // Still loading: this is "never mind". The song stays lined up, paused where it would have started.
     autoplayIntent = false;
+    cancelled = true;
     ++playToken;
     tt.setLoading(false);
     queue.setLoading(S.index, false);
@@ -1175,7 +1181,7 @@ let lastLevel = 0;
 let lastSave = 0;
 
 listen('audio', ({ payload: e }) => {
-  if (!deck && e.playing && currentTrack()) {
+  if (!deck && !cancelled && e.playing && currentTrack()) {
     deck = e.deck;
     tt.setPlaying(true);
     tt.lower();
@@ -1826,6 +1832,7 @@ document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () 
 // paste dialog & help
 function openModal(id, on = true) {
   $(id).classList.toggle('open', on);
+  if (!on && $(id).contains(document.activeElement)) document.activeElement.blur(); // or the closed box keeps eating the keys
   if (id === 'pasteModal' && on) setTimeout(() => $('pasteInput').focus(), 50);
   if (id === 'nameModal' && !on) nameDone?.(null);
 }

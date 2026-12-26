@@ -206,6 +206,12 @@ jobs:
           cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release*.apk "out/plouk-${VERSION}-android.apk"
           ls -la out
 
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          name: android-apk
+          path: out/*
+
       - name: Upload to the draft release
         if: startsWith(github.ref, 'refs/tags/')
         env:

@@ -455,8 +455,11 @@ fn read_state(dir: &std::path::Path) -> Option<Value> {
     read(&backup)
 }
 
-#[tauri::command]
+/// Runs off the main thread: waiting for the disk there would freeze the window.
+#[tauri::command(async)]
 fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = dir.join("state.json.tmp");
