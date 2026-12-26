@@ -74,7 +74,8 @@ object NewPipeEngine {
   }
 
   /**
-   * Reads a YouTube video ("video") or playlist ("playlist"), any length: NewPipe hands out a page
+   * Reads a YouTube video ("video"), a song search ("search", with the words as [id]) or a
+   * playlist ("playlist"), any length: NewPipe hands out a page
    * at a time and every page is followed. Each entry is {id, title, channel, secs}; [progress]
    * gets (songs so far, total or 0).
    */
@@ -84,6 +85,13 @@ object NewPipeEngine {
     val out = JSONObject()
     val entries = JSONArray()
     out.put("entries", entries)
+    if (kind == "search") {
+      for (item in search(id, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS))) {
+        val videoId = item.url.substringAfter("v=", "").substringBefore('&')
+        if (videoId.isNotEmpty()) entries.put(entry(videoId, item.name, item.uploaderName, item.duration))
+      }
+      return out
+    }
     if (kind == "video") {
       val info = StreamInfo.getInfo(youtube, "https://www.youtube.com/watch?v=$id")
       entries.put(entry(id, info.name, info.uploaderName, info.duration))

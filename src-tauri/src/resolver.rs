@@ -46,6 +46,8 @@ pub struct TrackReq {
     /// YouTube video to play directly (tracks that came from a YouTube link).
     #[serde(default)]
     pub yt_id: Option<String>,
+    #[serde(default)]
+    pub explicit: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -243,6 +245,20 @@ impl Resolver {
     async fn fetch(&self, t: &TrackReq) -> Result<Prepared, String> {
         self.ready().await?;
         let _slot = self.slots.acquire().await.map_err(|e| e.to_string())?;
+        // Quick and picky first: the one upload that is clearly this song. If there is none, or it
+        // won't play, the engine does its own wider search.
+        if t.yt_id.is_none() {
+            if let Some(video) = crate::search::find(t).await {
+                match self.download(&TrackReq { yt_id: Some(video), ..t.clone() }).await {
+                    Ok(p) => return Ok(p),
+                    Err(e) => eprintln!("[plouk] the best match for {} failed: {e}", t.title),
+                }
+            }
+        }
+        self.download(t).await
+    }
+
+    async fn download(&self, t: &TrackReq) -> Result<Prepared, String> {
         #[cfg(desktop)]
         let path = crate::ytdlp::fetch(self, t).await?;
         #[cfg(target_os = "android")]

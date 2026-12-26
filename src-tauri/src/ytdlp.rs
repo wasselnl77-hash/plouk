@@ -240,6 +240,16 @@ pub async fn fetch(r: &Resolver, t: &TrackReq) -> Result<PathBuf, String> {
     Ok(grab(r, &bin, &url, &t.id, false).await?.0)
 }
 
+/// A regular YouTube search, for when YouTube Music can't be asked directly (see search.rs).
+pub async fn search(r: &Resolver, query: &str) -> Result<Vec<Entry>, String> {
+    r.ready().await?;
+    let bin = binary(&r.yt)?;
+    let what = format!("ytsearch20:{query}");
+    let out = run(command(&bin).args(["--flat-playlist", "-J", "--no-warnings"]).args(r.yt.js_args()).arg(&what), 60).await?;
+    let v: Value = serde_json::from_str(&out).map_err(|_| "Unexpected search result")?;
+    Ok(v["entries"].as_array().into_iter().flatten().filter_map(|e| entry_of(e, None)).collect())
+}
+
 async fn grab(r: &Resolver, bin: &Path, url: &str, id: &str, search: bool) -> Result<(PathBuf, Option<f64>), String> {
     let template = r.cache_dir.join(format!("{id}.%(ext)s"));
     let mut cmd = command(bin);

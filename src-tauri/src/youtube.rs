@@ -185,7 +185,7 @@ pub fn thumb(id: &str) -> String {
     format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")
 }
 
-fn track(e: &Entry) -> Track {
+pub fn track(e: &Entry) -> Track {
     let (title, artist) = tidy(&e.title, &e.channel, e.artist.as_deref());
     Track {
         id: format!("yt-{}", e.id),

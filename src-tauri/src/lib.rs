@@ -6,6 +6,7 @@ mod lyrics;
 mod media;
 mod pitch;
 mod resolver;
+mod search;
 mod snapshot;
 mod spotify;
 mod tone;
@@ -142,9 +143,6 @@ fn set_cache_limit(resolver: State<'_, Arc<Resolver>>, bytes: u64) {
 
 /// Where saved songs go: a "Plouk" folder in the user's Downloads.
 fn saved_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    if cfg!(mobile) {
-        return Err("Saving songs is for computers for now".into());
-    }
     Ok(app.path().download_dir().map_err(|e| e.to_string())?.join("Plouk"))
 }
 
@@ -152,7 +150,6 @@ fn saved_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 /// it was fetched in (usually m4a or opus). Never overwrites: a clash gets " (2)", " (3)"...
 #[tauri::command]
 async fn save_song(app: AppHandle, resolver: State<'_, Arc<Resolver>>, track: TrackReq) -> Result<String, String> {
-    let dir = saved_dir(&app)?;
     let name = format!("{} - {}", track.artist, track.title);
     let src = std::path::PathBuf::from(resolver.inner().clone().prepare(track).await?.path);
     let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("m4a").to_string();
@@ -163,20 +160,38 @@ async fn save_song(app: AppHandle, resolver: State<'_, Arc<Resolver>>, track: Tr
         .collect::<String>()
         .trim()
         .trim_start_matches('.')
-        .chars()
-        .take(150)
-        .collect();
+        .to_string();
+    // File systems count bytes, and one character can take four.
+    while base.len() > 200 {
+        base.pop();
+    }
     if base.is_empty() {
         base = "Song".into();
     }
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Android apps can't write to Downloads themselves; the system puts the copy there.
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        return android::save_song(&src, &format!("{base}.{ext}")).await;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let dir = saved_dir(&app)?;
+        copy_to(&src, &dir, &base, &ext)
+    }
+}
+
+/// Copies `src` into `dir` without overwriting anything there.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn copy_to(src: &std::path::Path, dir: &std::path::Path, base: &str, ext: &str) -> Result<String, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut dest = dir.join(format!("{base}.{ext}"));
     let mut n = 2;
     while dest.exists() {
         dest = dir.join(format!("{base} ({n}).{ext}"));
         n += 1;
     }
-    std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+    std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
     Ok(dest.to_string_lossy().into_owned())
 }
 
@@ -260,6 +275,12 @@ async fn fetch_collection(
         let _ = app.emit("track-progress", p);
     })
     .await
+}
+
+/// The search box (see search.rs). Only asked when the user presses Enter.
+#[tauri::command]
+async fn search_songs(resolver: State<'_, Arc<Resolver>>, query: String) -> Result<Vec<spotify::Track>, String> {
+    search::songs(resolver.inner(), &query).await
 }
 
 #[tauri::command]
@@ -655,6 +676,7 @@ pub fn run() {
             take_launch_uri,
             platform,
             fetch_collection,
+            search_songs,
             track_art,
             prepare_track,
             engine_state,

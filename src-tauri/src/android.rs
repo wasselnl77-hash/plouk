@@ -130,6 +130,28 @@ pub async fn read(link: &Link) -> Result<Listing, String> {
         .map_err(|e| e.to_string())
 }
 
+/// A song search with NewPipe, for when YouTube Music can't be asked directly (see search.rs).
+pub async fn search(query: &str) -> Result<Vec<crate::youtube::Entry>, String> {
+    let handle = plugin()?;
+    let args = json!({ "kind": "search", "id": query });
+    tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<Listing>("readLink", args))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|l| l.entries)
+        .map_err(|e| e.to_string())
+}
+
+/// Puts a copy of a song in Downloads/Plouk; returns its name there.
+pub async fn save_song(src: &Path, name: &str) -> Result<String, String> {
+    let handle = plugin()?;
+    let args = json!({ "src": src.to_string_lossy(), "name": name });
+    tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<FetchResult>("saveSong", args))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|r| r.path)
+        .map_err(|e| e.to_string())
+}
+
 /// Mirrors what's playing into the Android media session.
 pub fn media(_app: &AppHandle, cmd: MediaCmd) {
     let (command, payload) = match cmd {

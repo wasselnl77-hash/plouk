@@ -2,8 +2,11 @@ package com.plouk.player
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.webkit.WebView
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -12,6 +15,8 @@ import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 
 @InvokeArg
@@ -27,6 +32,12 @@ class FetchArgs {
 class ReadArgs {
   var kind: String = ""
   var id: String = ""
+}
+
+@InvokeArg
+class SaveArgs {
+  var src: String = ""
+  var name: String = ""
 }
 
 @InvokeArg
@@ -131,6 +142,38 @@ class PloukPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject(NewPipeEngine.readLink(args.kind, args.id) { count, total -> readProgress(count, total) }.toString()))
       } catch (e: Exception) {
         invoke.reject(NewPipeEngine.plainError(e, args.kind))
+      }
+    }
+  }
+
+  /** Copies a song into Downloads/Plouk. The system picks a free name if this one is taken. */
+  @Command
+  fun saveSong(invoke: Invoke) {
+    val args = invoke.parseArgs(SaveArgs::class.java)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      invoke.reject("saving songs needs Android 10 or newer")
+      return
+    }
+    io.execute {
+      val resolver = activity.contentResolver
+      val details = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, args.name)
+        put(MediaStore.MediaColumns.MIME_TYPE, if (args.name.endsWith(".m4a")) "audio/mp4" else "application/octet-stream")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Plouk")
+        put(MediaStore.MediaColumns.IS_PENDING, 1) // hidden until it is complete
+      }
+      var uri: android.net.Uri? = null
+      try {
+        uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, details) ?: throw IOException("Downloads isn't available")
+        val out = resolver.openOutputStream(uri) ?: throw IOException("Downloads isn't available")
+        out.use { File(args.src).inputStream().use { song -> song.copyTo(it) } }
+        resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        val result = JSObject()
+        result.put("path", args.name)
+        invoke.resolve(result)
+      } catch (e: Exception) {
+        uri?.let { runCatching { resolver.delete(it, null, null) } }
+        invoke.reject(e.message ?: "Couldn't save the song")
       }
     }
   }
