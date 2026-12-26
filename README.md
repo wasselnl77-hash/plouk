@@ -31,6 +31,11 @@ So that's what it is. A turntable, a queue, and not much else.
 - **Or paste a YouTube link.** A video, a YouTube Music song or a whole
   playlist, of any length. Auto-generated Mixes never end, so those play as
   the one song you opened.
+- **Or just search.** Ctrl + F looks through your own library as you type.
+  Press Enter and it searches YouTube Music too. Click a song to play it.
+- **Your own playlists.** Make them, name them, and add any song from the
+  right-click menu. The heart next to the song keeps it in Liked songs.
+  Right-click a playlist to rename it or check its link for new songs.
 - **A mini player.** View → Mini player (or Ctrl + Shift + M) shrinks the
   window to a small always-on-top card with the record and the main buttons.
   Drag it anywhere; Esc brings the full window back. (Some Wayland desktops
@@ -53,9 +58,9 @@ So that's what it is. A turntable, a queue, and not much else.
 - **Your queue, your order.** Drag a song to a new spot (on a phone, press and
   hold, then drag). Right-click a song, or press and hold and let go, to play
   it next or remove it; removing has an Undo.
-- **Keep a song.** Right-click a song and pick "Save song to Downloads" (on
-  computers). It lands in Downloads/Plouk as "Artist - Title", in the format
-  it came in (usually .m4a or .opus).
+- **Keep a song.** Right-click a song and pick "Save song to Downloads".
+  It lands in Downloads/Plouk as "Artist - Title", in the format
+  it came in (usually .m4a or .opus). On a phone this needs Android 10.
 - **Show it off, if you want.** Plouk can put what you're listening to on your
   Discord profile and scrobble it to Last.fm. Both are off until you turn
   them on.
@@ -100,21 +105,21 @@ Everything is on the [releases page](../../releases).
 **Linux.** On Debian, Ubuntu or Mint, grab the `.deb` and install it:
 
 ```bash
-sudo apt install ./plouk-0.3.10-linux-amd64.deb
+sudo apt install ./plouk-0.4.0-linux-amd64.deb
 ```
 
 On openSUSE or Fedora, grab the `.rpm`. It isn't signed by a repository, so
 openSUSE needs to be told that's okay:
 
 ```bash
-sudo zypper install --allow-unsigned-rpm ./plouk-0.3.10-linux-x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./plouk-0.4.0-linux-x86_64.rpm
 ```
 
-On Fedora it's `sudo dnf install ./plouk-0.3.10-linux-x86_64.rpm`.
+On Fedora it's `sudo dnf install ./plouk-0.4.0-linux-x86_64.rpm`.
 
 Anywhere else, the `.AppImage` works too: make it executable and run it.
 
-**Windows.** Run `plouk-0.3.10-windows-x64-setup.exe`. The installer isn't
+**Windows.** Run `plouk-0.4.0-windows-x64-setup.exe`. The installer isn't
 signed yet, so Windows SmartScreen may warn you: click **More info**, then
 **Run anyway**. Windows 10 and 11 are supported.
 
@@ -173,8 +178,10 @@ plain HTML, CSS and JavaScript with no build step, in `ui/`.
 | M | Mute |
 | R | Loop off / playlist / song |
 | S | Shuffle on / off |
+| H | Like this song |
 | [ / ] / \\ | Slower / faster / back to normal speed and pitch |
 | Q / L | Queue / lyrics |
+| Ctrl + F | Search |
 | Ctrl + V | Play a copied Spotify or YouTube link |
 | Ctrl + Shift + M | Mini player (Esc to come back) |
 | Ctrl + , | Options |
@@ -196,8 +203,11 @@ On a Mac, use ⌘ instead of Ctrl.
   machines, but we haven't had a real Windows PC or Mac to try them on yet.
   If something's off there, tell us.
 - On Wayland the options animation falls back to a simpler version.
-- The matching usually lands on the official audio, but now and then a live
-  version sneaks in.
+- The matching usually lands on the official audio, but now and then a wrong
+  version sneaks in. Right-click it, choose "Wrong song?" and pick the right
+  one; Plouk remembers.
+- What you search for goes to YouTube Music, without an account. Typing alone
+  only looks through your own library.
 - Plouk is for listening at home. If you love an artist, go support them where
   it counts.
 
