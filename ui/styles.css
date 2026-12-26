@@ -336,6 +336,9 @@ svg { display: block; }
 .add-plus svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; fill: none; }
 .add-btn .side-label { letter-spacing: 0.02em; text-transform: none; font-size: 13px; font-weight: 600; }
 
+/* the plus turns, the magnifier only grows */
+.search-btn:hover .add-plus { transform: scale(1.06); }
+
 /* ------------------------------------------------------------------ stage */
 
 .stage {
@@ -617,6 +620,12 @@ svg { display: block; }
   text-overflow: ellipsis;
 }
 .sub .dot { color: var(--text-4); margin: 0 7px; }
+.like { width: 26px; height: 22px; margin: -4px 0 -4px 7px; padding: 0; border: 0; background: transparent; color: var(--text-3); vertical-align: middle; transition: color 0.2s, transform 0.3s var(--ease-spring); }
+.like svg { display: block; width: 18px; height: 18px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.like:hover { color: var(--text); transform: scale(1.12); }
+.like.on { color: var(--text); }
+.like.on svg { fill: currentColor; }
+#app.mini .like { display: none; }
 .status {
   height: 18px;
   margin-top: 8px;
@@ -924,8 +933,8 @@ input[type='range']::-webkit-slider-thumb {
   mask: linear-gradient(transparent, #000 12px, #000 calc(100% - 34px), transparent);
   -webkit-mask: linear-gradient(transparent, #000 12px, #000 calc(100% - 34px), transparent);
 }
-.queue-list::-webkit-scrollbar, .lyrics-scroll.plain::-webkit-scrollbar { width: 10px; }
-.queue-list::-webkit-scrollbar-thumb, .lyrics-scroll.plain::-webkit-scrollbar-thumb {
+.queue-list::-webkit-scrollbar, .search-list::-webkit-scrollbar, .ctx-items::-webkit-scrollbar, .lyrics-scroll.plain::-webkit-scrollbar { width: 10px; }
+.queue-list::-webkit-scrollbar-thumb, .search-list::-webkit-scrollbar-thumb, .ctx-items::-webkit-scrollbar-thumb, .lyrics-scroll.plain::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.08);
   border-radius: 10px;
   border: 3px solid transparent;
@@ -1162,6 +1171,20 @@ input[type='range']::-webkit-slider-thumb {
 }
 .btn:hover { transform: translateY(-1px); }
 .btn.ghost { background: rgba(255, 255, 255, 0.07); color: var(--text); }
+.search-card { width: min(560px, calc(100% - 32px)); height: min(620px, calc(100vh - 80px)); display: flex; flex-direction: column; padding: 22px 14px 14px; }
+.search-card .modal-title { padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-bar { display: flex; gap: 10px; padding: 0 10px; margin-top: 14px; }
+.search-bar input[type='text'] { flex: 1; min-width: 0; margin: 0; }
+.search-go { height: 46px; flex: none; }
+.search-go.working { pointer-events: none; opacity: 0.6; }
+.search-list { flex: 1; min-height: 0; overflow-y: auto; margin-top: 12px; }
+.res-head { padding: 12px 10px 6px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.res-note { padding: 22px 12px; text-align: center; font-size: 13px; font-weight: 600; color: var(--text-3); }
+.row.res { grid-template-columns: 38px minmax(0, 1fr) auto auto; padding: 0 8px 0 10px; }
+.res-art { width: 38px; height: 38px; flex: none; border-radius: 7px; background: rgba(255, 255, 255, 0.05) center / cover no-repeat; }
+.res-more { width: 30px; height: 30px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-3); }
+.res-more:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+.res-more svg { width: 18px; height: 18px; fill: currentColor; }
 .help dl { display: grid; grid-template-columns: auto 1fr; gap: 12px 22px; margin: 18px 0 0; font-size: 13.5px; }
 .help dt { text-align: right; white-space: nowrap; color: var(--text-3); }
 .help dd { margin: 0; color: var(--text-2); font-weight: 600; }
@@ -1372,7 +1395,10 @@ kbd {
 .ctx-menu .mi.on .check svg { opacity: 1; }
 .row-menu { transform-origin: 0 0; max-width: 280px; }
 .row-menu .ctx-title { max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 700; }
+.row-menu { z-index: 95; } /* over the search box too */
 .row-menu .mi { padding-left: 10px; }
+.row-menu .mi .check svg { opacity: 1; }
+.ctx-items { max-height: min(340px, 60vh); overflow-y: auto; }
 .ctx-title { padding: 6px 10px 6px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
 .mi {
   display: flex;
@@ -1656,6 +1682,13 @@ kbd {
 .lite *::before,
 .lite *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 
+/* Small windows: the controls would run into the queue. Bass and treble are in Options here. */
+@media (min-width: 761px) and (max-width: 1180px) {
+  #toneWrap, #xfLabel, #sleepLabel { display: none; }
+  .transport { width: 100%; }
+  .vol-bar { width: 56px; }
+  .side, .side.end, .controls { gap: 6px; }
+}
 @media (max-width: 760px) {
   #toneWrap { display: none; } /* no room in the row: bass and treble live in Options here */
   #app { display: flex; flex-direction: column; gap: 0; padding: 0; }

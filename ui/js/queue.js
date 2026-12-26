@@ -11,10 +11,11 @@ function totalTime(tracks) {
 }
 
 export class Queue {
-  constructor(listEl, headEl, { onPick, onMove, onMenu }) {
+  constructor(listEl, headEl, { onPick, onMove, onMenu, onEmpty }) {
     this.list = listEl;
     this.head = headEl;
     this.onPick = onPick;
+    this.onEmpty = onEmpty; // (collection): what to say when it has no songs
     this.onMove = onMove; // (from, to): a row was dragged to a new spot
     this.onMenu = onMenu; // (index, x, y): right-click, or a press that stayed put on a touch screen
     this.current = -1;
@@ -187,9 +188,9 @@ export class Queue {
     this.head.innerHTML = `
       <div class="qh-cover" style="background-image:url('${col.cover || ''}')"></div>
       <div class="qh-text">
-        <div class="qh-kind">${{ playlist: 'Playlist', album: 'Album', tracks: 'Songs' }[col.kind] || 'Playlist'}</div>
+        <div class="qh-kind">${{ playlist: 'Playlist', album: 'Album', tracks: 'Songs', own: 'Your playlist' }[col.kind] || 'Playlist'}</div>
         <div class="qh-name"></div>
-        <div class="qh-meta">${col.tracks.length} songs · ${totalTime(col.tracks)}</div>
+        <div class="qh-meta">${col.tracks.length} song${col.tracks.length === 1 ? '' : 's'} · ${totalTime(col.tracks)}</div>
       </div>`;
     this.head.querySelector('.qh-name').textContent = col.name;
   }
@@ -216,7 +217,7 @@ export class Queue {
 
   fill(col) {
     const frag = document.createDocumentFragment();
-    if (!col.tracks.length) frag.append(Object.assign(document.createElement('div'), { className: 'queue-none', textContent: 'No songs left in this playlist' }));
+    if (!col.tracks.length) frag.append(Object.assign(document.createElement('div'), { className: 'queue-none', textContent: this.onEmpty(col) }));
     col.tracks.forEach((t, i) => {
       const row = document.createElement('div');
       row.className = 'row';

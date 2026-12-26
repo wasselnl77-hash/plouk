@@ -8,6 +8,9 @@ import { spring, fmtTime, clamp } from './motion.js';
 import { MenuBar } from './menubar.js';
 import { Options, DEFAULT_SETTINGS } from './options.js';
 import { Warp } from './warp.js';
+import { ContextMenu, onMenuGesture } from './menu.js';
+import { Library } from './library.js';
+import { Search } from './search.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -75,6 +78,7 @@ const queue = new Queue($('queueList'), $('queueHead'), {
   onPick: (i) => playIndex(i),
   onMove: (from, to) => moveTrack(from, to),
   onMenu: (i, x, y) => openRowMenu(i, x, y),
+  onEmpty: (col) => (col.kind === 'own' ? `${PLAT.mobile ? 'Press and hold' : 'Right-click'} a song and choose “Add to playlist” to put it here` : 'No songs left in this playlist'),
 });
 const lyrics = new Lyrics($('lyricsView'), $('lyrics'), { onSeek: (t) => seekTo(t) });
 $('lyricsCopy').addEventListener('click', async () => {
@@ -222,6 +226,8 @@ $('sleepBtn').addEventListener('click', () => {
 //            the crossfade and the Next button all agree on the same song
 let sh = { colId: null, hist: [], hp: -1, heard: new Set(), up: [], pick: null };
 const newKey = () => Math.random().toString(36).slice(2, 9);
+/** What the backend needs to know to find a song's audio. */
+const reqOf = (t) => ({ id: t.id, title: t.title, artist: t.artist, durationMs: t.durationMs, ytId: t.ytId, explicit: !!t.explicit });
 const ensureKeys = (col) => col.tracks.forEach((t) => (t.k ||= newKey()));
 
 function shReset() {
@@ -393,7 +399,7 @@ fxMenu.addEventListener('click', (e) => {
 document.addEventListener('pointerdown', (e) => {
   if (fxMenu.classList.contains('open') && !e.target.closest('#fxMenu')) showFxMenu(false);
 });
-window.addEventListener('keydown', (e) => e.key === 'Escape' && (showFxMenu(false), showRowMenu(false)));
+window.addEventListener('keydown', (e) => e.key === 'Escape' && showFxMenu(false));
 
 // Bass and treble, in dB (-12 to +12): two global knobs like an old amp, not tied to a song. They
 // ride along in the saved state (S.bass / S.treble) and go to the engine's tone stage.
@@ -471,7 +477,7 @@ const options = new Options($('options'), {
   clearLibrary,
   beforeOpen: () => {
     menubar.close();
-    document.querySelectorAll('.modal.open').forEach((m) => openModal(m.id, false));
+    closeModals();
     closePopovers();
   },
 });
@@ -488,6 +494,8 @@ const menubar = new MenuBar($('menubar'), $('dropdown'), () => {
       id: 'plouk',
       items: [
         { label: 'Options…', kbd: `${MOD()},`, action: () => options.open() },
+        { label: 'Search…', kbd: `${MOD()}F`, action: () => search.open() },
+        { label: 'New playlist…', action: () => library.create() },
         { label: 'Play a Spotify or YouTube link…', kbd: `${MOD()}L`, action: () => openModal('pasteModal') },
         '-',
         { label: 'Hide to tray', kbd: `${MOD()}W`, action: hideToTray },
@@ -533,6 +541,7 @@ const menubar = new MenuBar($('menubar'), $('dropdown'), () => {
           onPick: sleepSet,
         },
         '-',
+        { label: 'Like this song', kbd: 'H', disabled: !has, checked: library.isLiked(currentTrack()), action: like },
         { label: 'Shuffle', kbd: 'S', checked: S.shuffle, action: () => $('shuffleBtn').click() },
         { label: 'Mute', kbd: 'M', checked: S.muted, action: () => $('muteBtn').click() },
         { label: 'Even out volume', checked: S.settings.normalize, action: () => setSetting('normalize', !S.settings.normalize) },
@@ -732,6 +741,8 @@ function setSub(parts) {
     if (i) sub.insertAdjacentHTML('beforeend', '<span class="dot">·</span>');
     sub.append(p);
   });
+  sub.append(likeBtn);
+  showLike();
   sub.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
     duration: 600,
     delay: 220,
@@ -740,7 +751,20 @@ function setSub(parts) {
   });
 }
 
-async function artFor(track) {
+// The heart after the artist and playlist; setSub puts it back every time that line changes.
+const likeBtn = document.createElement('button');
+likeBtn.className = 'like';
+likeBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 19.700 5 12.700a4.600 4.600 0 0 1 6.500-6.500l.5.5.5-.5a4.600 4.600 0 0 1 6.500 6.500z"/></svg>';
+likeBtn.addEventListener('click', () => like());
+function showLike() {
+  const on = library.isLiked(currentTrack());
+  likeBtn.classList.toggle('on', on);
+  likeBtn.setAttribute('aria-pressed', String(on));
+  likeBtn.setAttribute('aria-label', 'Like this song');
+  likeBtn.title = on ? 'In your Liked songs (H)' : 'Like this song (H)';
+}
+
+async function artFor(track, orPlaylist = true) {
   if (!track) return null;
   if (track.art) return track.art;
   if (S.art[track.id]) return S.art[track.id];
@@ -751,7 +775,8 @@ async function artFor(track) {
       return url;
     }
   } catch {}
-  return current()?.cover || null;
+  const cover = orPlaylist && current()?.cover;
+  return cover && !cover.startsWith('data:') ? cover : null; // not the drawn covers of own playlists
 }
 
 async function applyPalette(url) {
@@ -800,10 +825,9 @@ function pushMedia(force = false) {
 function prepare(track) {
   if (prepared.has(track.id)) return Promise.resolve(prepared.get(track.id));
   if (!preparing.has(track.id)) {
-    const req = { id: track.id, title: track.title, artist: track.artist, durationMs: track.durationMs, ytId: track.ytId };
     preparing.set(
       track.id,
-      invoke('prepare_track', { track: req })
+      invoke('prepare_track', { track: reqOf(track) })
         .then((r) => {
           prepared.set(track.id, r.path);
           return r.path;
@@ -1253,14 +1277,15 @@ function renderShelf(popId) {
     item.className = 'sleeve-item' + (col.id === S.currentId ? ' active' : '');
     item.style.setProperty('--i', i);
     item.title = col.name;
+    item.dataset.id = col.id;
     item.innerHTML = `
       <div class="sleeve-cover"></div>
-      <div class="sleeve-info"><div class="sleeve-name"></div><div class="sleeve-count">${col.tracks.length} songs</div></div>
+      <div class="sleeve-info"><div class="sleeve-name"></div><div class="sleeve-count">${col.tracks.length} song${col.tracks.length === 1 ? '' : 's'}</div></div>
       <span class="sleeve-remove" role="button" aria-label="Remove from library"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></span>`;
     item.querySelector('.sleeve-cover').style.backgroundImage = col.cover ? `url("${col.cover}")` : '';
     item.querySelector('.sleeve-name').textContent = col.name;
     item.addEventListener('click', (e) => {
-      if (e.target.closest('.sleeve-remove')) return removeCollection(col.id);
+      if (e.target.closest('.sleeve-remove')) return removeCollection(col.id, { undo: true });
       if (col.id !== S.currentId) openCollection(col.id, resumeOpts(col));
     });
     shelf.append(item);
@@ -1277,11 +1302,25 @@ function renderShelf(popId) {
   });
 }
 
-function removeCollection(id) {
+function removeCollection(id, { undo = false } = {}) {
   const i = S.library.findIndex((c) => c.id === id);
   if (i < 0) return;
-  S.library.splice(i, 1);
-  if (id === S.currentId) {
+  const wasCurrent = id === S.currentId;
+  if (wasCurrent) rememberPos();
+  const [col] = S.library.splice(i, 1);
+  if (undo) {
+    const tid = `rmcol:${id}`;
+    const run = () => {
+      dismissToast(toasts.get(tid), tid);
+      if (S.library.some((c) => c.id === id)) return; // added again meanwhile
+      S.library.splice(Math.min(i, S.library.length), 0, col);
+      renderShelf(id);
+      save();
+      if (wasCurrent && !S.currentId) openCollection(id, resumeOpts(col));
+    };
+    toast(`Removed “${col.name}”`, 'info', { id: tid, ttl: 8000, action: { label: 'Undo', run } });
+  }
+  if (wasCurrent) {
     ++playToken;
     if (deck) invoke('audio_stop');
     deck = 0;
@@ -1316,6 +1355,8 @@ function resumeOpts(col) {
 
 function openCollection(id, { index = 0, autoplay = true, cascade = true, start = 0 } = {}) {
   rememberPos(); // the playlist we are leaving
+  const left = current();
+  if (left && left.id !== id) library.tidy(left);
   const col = S.library.find((c) => c.id === id);
   if (!col) return;
   S.currentId = id;
@@ -1356,6 +1397,7 @@ function afterEdit(col, key, { counts = false } = {}) {
   if (S.index >= 0) col.lastIndex = S.index;
   sh.pick = null; // the order changed: the song picked to follow may no longer be the right one
   queue.sync(col, S.index);
+  showLike();
   if (counts) renderShelf();
   save();
   prefetchNext(); // and so the next song's audio must be ready, not the old neighbour's
@@ -1383,6 +1425,7 @@ function removeTrack(i) {
   const key = wasCurrent ? null : (currentTrack()?.k ?? null);
   col.tracks.splice(i, 1);
   shForget(track.k);
+  library.removed(col, track);
   if (wasCurrent) {
     S.index = -1;
     sh.pick = null;
@@ -1409,6 +1452,7 @@ function removeTrack(i) {
 function restoreTrack(col, track, at, wasCurrent) {
   if (!S.library.includes(col) || col.tracks.some((t) => t.k === track.k)) return;
   col.tracks.splice(Math.min(at, col.tracks.length), 0, track);
+  library.removed(col, track, false);
   if (col.id !== S.currentId) {
     renderShelf();
     save();
@@ -1438,63 +1482,124 @@ function playNext(i) {
   toast(`“${track.title}” plays next`, 'info', { id: 'playnext' });
 }
 
-/** Keeps a copy of the song in Downloads/Plouk (desktop only). */
+/** Keeps a copy of the song in Downloads/Plouk. */
 async function saveSong(track) {
-  const id = `save:${track.k}`;
+  const id = `save:${track.id}`;
   toast(`Saving “${track.title}”…`, 'info', { id, sticky: true });
   try {
-    const req = { id: track.id, title: track.title, artist: track.artist, durationMs: track.durationMs, ytId: track.ytId };
-    const path = await invoke('save_song', { track: req });
+    const path = await invoke('save_song', { track: reqOf(track) });
     const name = path.split(/[\\/]/).pop();
     toast(`Saved “${name}” in Downloads/Plouk`, 'info', {
       id,
       ttl: 6000,
-      action: { label: 'Show', run: () => invoke('open_saved_dir').catch(() => {}) },
+      action: PLAT.mobile ? undefined : { label: 'Show', run: () => invoke('open_saved_dir').catch(() => {}) },
     });
   } catch (e) {
     toast(`Couldn't save “${track.title}” — ${String(e).slice(0, 120)}`, 'error', { id });
   }
 }
 
-// Right-click (or press and hold, then let go) a song: Play next, Save, Remove.
-const rowMenu = $('rowMenu');
-let rowMenuKey = null;
-function showRowMenu(on, x = 0, y = 0, touch = false) {
-  if (!on && !rowMenu.classList.contains('open')) return;
-  rowMenu.classList.toggle('open', on);
-  rowMenu.setAttribute('aria-hidden', String(!on));
-  if (!on) return;
-  const a = app.getBoundingClientRect();
-  const w = rowMenu.offsetWidth, h = rowMenu.offsetHeight;
-  rowMenu.style.left = `${clamp(x - a.left - (touch ? w / 2 : 0), 8, a.width - w - 8)}px`;
-  rowMenu.style.top = `${clamp(y - a.top - (touch ? h + 28 : 0), 8, a.height - h - 8)}px`;
+/** "Play next" for a song from somewhere else: a visitor, gone again once this playlist is left. */
+function queueNext(track) {
+  const now = currentTrack();
+  if (!now) return library.playFound(track);
+  const col = current();
+  const { unliked, ...copy } = track;
+  const guest = { ...copy, k: newKey(), guest: true };
+  col.tracks.splice(S.index + 1, 0, guest);
+  if (S.shuffle) sh.up = [guest.k, ...sh.up];
+  afterEdit(col, now.k, { counts: true });
+  toast(`“${track.title}” plays next`, 'info', { id: 'playnext' });
 }
+
+// ------------------------------------------------------------------ menus on songs, playlists, search
+
+const menu = new ContextMenu($('rowMenu'), app);
+
+/** Plays song i of a playlist on the shelf, whether or not it is the open one. */
+function playFrom(col, i) {
+  if (col.id === S.currentId) playIndex(i);
+  else openCollection(col.id, { index: i });
+}
+
+const library = new Library({
+  S, invoke, menu, newKey, save, askName, renderShelf, removeCollection, afterEdit, artFor, currentTrack,
+  toast: (...a) => toast(...a),
+  play: playFrom,
+  replay: () => playIndex(S.index, { autoplay: playing || loadingSong(), transition: 'none' }),
+  renamed: (col) => {
+    if (col.id !== S.currentId) return;
+    queue.renderHead(col);
+    if (currentTrack()) setSub([currentTrack().artist, col.name]);
+  },
+});
+
+const search = new Search($('searchModal'), {
+  S, invoke, openModal,
+  onPlay: (track) => library.playFound(track),
+  onPlayOwn: (col, track) => {
+    const i = col.tracks.indexOf(track);
+    if (i >= 0 && S.library.includes(col)) playFrom(col, i);
+  },
+  onPick: (track, pick) => library.useVersion(track, pick),
+  onLink: (text) => loadFromText(text, { x: innerWidth / 2, y: innerHeight / 2 }),
+  onMenu: (track, x, y, touch) =>
+    menu.open({
+      x, y, touch,
+      title: track.title,
+      items: [
+        { label: 'Play next', action: () => queueNext(track) },
+        { label: 'Add to playlist…', action: () => library.chooseList(track) },
+        { label: 'Save song to Downloads', action: () => saveSong(track) },
+      ],
+    }),
+});
+function openSearch() {
+  closePopovers();
+  if (options.isOpen) options.close();
+  closeModals();
+  search.open();
+}
+
+// Right-click a song (or press and hold, then let go).
 function openRowMenu(i, x, y) {
   const track = current()?.tracks[i];
   if (!track) return;
   closePopovers();
   showFxMenu(false);
-  rowMenuKey = track.k;
-  rowMenu.querySelector('.ctx-title').textContent = track.title;
   const alreadyNext = S.shuffle ? sh.up[0] === track.k : i === S.index + 1;
-  rowMenu.querySelector('[data-act="next"]').classList.toggle('disabled', S.index < 0 || i === S.index || alreadyNext);
-  rowMenu.querySelector('[data-act="save"]').hidden = !!PLAT.mobile;
-  showRowMenu(true, x, y, queue.lastType !== 'mouse');
+  // The list can change while the menu is open: find the song again when something is chosen.
+  const now = (run) => () => {
+    const at = current()?.tracks.indexOf(track) ?? -1;
+    if (at >= 0) run(at);
+  };
+  menu.open({
+    x, y,
+    touch: queue.lastType !== 'mouse',
+    title: track.title,
+    items: [
+      { label: 'Play next', disabled: S.index < 0 || i === S.index || alreadyNext, action: now(playNext) },
+      { label: 'Add to playlist…', action: () => library.chooseList(track) },
+      { label: 'Wrong song? Pick another…', action: () => search.fix(track) },
+      { label: 'Save song to Downloads', action: () => saveSong(track) },
+      '-',
+      { label: 'Remove from queue', danger: true, action: now(removeTrack) },
+    ],
+  });
 }
-rowMenu.addEventListener('click', (e) => {
-  const act = e.target.closest('.mi')?.dataset.act;
-  if (!act) return;
-  showRowMenu(false);
-  const i = current()?.tracks.findIndex((t) => t.k === rowMenuKey) ?? -1;
-  if (i < 0) return;
-  if (act === 'next') playNext(i);
-  else if (act === 'save') saveSong(current().tracks[i]);
-  else removeTrack(i);
+$('queueList').addEventListener('scroll', () => menu.close(), { passive: true });
+
+onMenuGesture($('shelf'), (e, x, y, touch) => {
+  const col = S.library.find((c) => c.id === e.target.closest('.sleeve-item')?.dataset.id);
+  if (!col) return;
+  closePopovers();
+  library.openShelfMenu(col, x, y, touch);
 });
-document.addEventListener('pointerdown', (e) => {
-  if (!e.target.closest('#rowMenu')) showRowMenu(false);
-});
-$('queueList').addEventListener('scroll', () => showRowMenu(false), { passive: true });
+
+function like() {
+  library.toggleLike(currentTrack());
+  showLike();
+}
 
 const LINK_RE = /spotify|youtube\.com|youtu\.be/i;
 
@@ -1541,6 +1646,7 @@ async function loadFromText(text, point) {
   const existing = S.library.findIndex((c) => c.id === col.id);
   if (existing >= 0) {
     const old = S.library.splice(existing, 1)[0];
+    library.carryOver(old, col);
     col.lastIndex = old.lastIndex;
   }
   col.addedAt = Date.now();
@@ -1678,7 +1784,7 @@ function renderXf() {
   $('xfRange').style.setProperty('--fill', `${(S.crossfade / 12) * 100}%`);
 }
 function closePopovers(except) {
-  showRowMenu(false);
+  menu.close();
   document.querySelectorAll('.pop-wrap').forEach((w) => {
     if (w === except) return;
     w.querySelector('.popover').classList.remove('open');
@@ -1721,7 +1827,34 @@ document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () 
 function openModal(id, on = true) {
   $(id).classList.toggle('open', on);
   if (id === 'pasteModal' && on) setTimeout(() => $('pasteInput').focus(), 50);
+  if (id === 'nameModal' && !on) nameDone?.(null);
 }
+const closeModals = () => document.querySelectorAll('.modal.open').forEach((m) => openModal(m.id, false));
+
+// Asks for a playlist name; resolves to null when the user backs out.
+let nameDone = null;
+function askName(title, value) {
+  nameDone?.(null);
+  $('nameTitle').textContent = title;
+  $('nameInput').value = value;
+  openModal('nameModal');
+  setTimeout(() => $('nameInput').select(), 50);
+  return new Promise((resolve) => {
+    nameDone = (name) => {
+      nameDone = null;
+      resolve(name);
+    };
+  });
+}
+$('nameForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = $('nameInput').value.trim().slice(0, 100);
+  if (!name) return;
+  nameDone?.(name);
+  openModal('nameModal', false);
+});
+$('nameCancel').addEventListener('click', () => openModal('nameModal', false));
+$('searchBtn').addEventListener('click', () => search.open());
 $('addBtn').addEventListener('click', () => openModal('pasteModal'));
 $('pasteCancel').addEventListener('click', () => openModal('pasteModal', false));
 $('pasteForm').addEventListener('submit', (e) => {
@@ -1737,7 +1870,7 @@ document.querySelectorAll('.modal').forEach((m) => m.addEventListener('pointerdo
 const typing = (e) => !!e.target.closest?.('input:not([type="range"]), textarea');
 window.addEventListener('keydown', (e) => {
   if (typing(e)) {
-    if (e.key === 'Escape') openModal('pasteModal', false);
+    if (e.key === 'Escape') closeModals();
     return;
   }
   const k = e.key;
@@ -1748,8 +1881,8 @@ window.addEventListener('keydown', (e) => {
       setMini(!mini);
       return;
     }
-    if (mini && (key === 'l' || key === ',')) return; // no room for dialogs or options
-    const run = { ',': () => options.toggle(), q: quit, w: hideToTray, l: () => openModal('pasteModal'), arrowright: next, arrowleft: prev }[key];
+    if (mini && (key === 'l' || key === 'f' || key === ',')) return; // no room for dialogs or options
+    const run = { ',': () => options.toggle(), q: quit, w: hideToTray, l: () => openModal('pasteModal'), f: openSearch, arrowright: next, arrowleft: prev }[key];
     if (run) {
       e.preventDefault();
       run();
@@ -1783,10 +1916,11 @@ window.addEventListener('keydown', (e) => {
     S.pitch = 0;
     setRate(1);
   }
+  else if (k === 'h' || k === 'H') like();
   else if (k === 'l' || k === 'L') setTab('lyrics');
   else if (k === 'q' || k === 'Q') setTab('queue');
   else if (k === '?' && !mini) openModal('helpModal', !$('helpModal').classList.contains('open'));
-  else if (k === 'Escape') document.querySelectorAll('.modal.open').forEach((m) => openModal(m.id, false));
+  else if (k === 'Escape') closeModals();
 });
 
 // Space belongs to play/pause: never let it also "click" whichever button has focus.
@@ -1812,7 +1946,7 @@ async function setMini(on) {
     if (options.isOpen) options.close();
     closePopovers();
     showFxMenu(false);
-    document.querySelectorAll('.modal.open').forEach((m) => openModal(m.id, false));
+    closeModals();
     app.classList.add('mini');
   }
   ambient.paused = on;

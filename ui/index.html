@@ -47,13 +47,8 @@
     <button class="mi" data-scope="song" role="menuitemradio"><span class="check"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="lbl">This song only</span></button>
   </div>
 
-  <!-- Right-click (or press and hold, then let go) a song in the queue -->
-  <div class="ctx-menu row-menu glass" id="rowMenu" role="menu" aria-hidden="true">
-    <div class="ctx-title"></div>
-    <button class="mi" data-act="next" role="menuitem"><span class="lbl">Play next</span></button>
-    <button class="mi" data-act="save" role="menuitem"><span class="lbl">Save song to Downloads</span></button>
-    <button class="mi danger" data-act="remove" role="menuitem"><span class="lbl">Remove from queue</span></button>
-  </div>
+  <!-- Right-click (or press and hold) a song, a playlist or a search result; filled by menu.js -->
+  <div class="ctx-menu row-menu glass" id="rowMenu" role="menu" aria-hidden="true"></div>
 
   <!-- Library: one sleeve per playlist you have dropped in -->
   <aside class="sidebar glass" id="sidebar">
@@ -62,6 +57,10 @@
       <span class="side-label">Library</span>
     </div>
     <div class="shelf" id="shelf"></div>
+    <button class="add-btn search-btn" id="searchBtn" aria-label="Search">
+      <span class="add-plus"><svg viewBox="0 0 24 24"><circle cx="10.800" cy="10.800" r="6.300" /><path d="m15.500 15.500 4.500 4.500" /></svg></span>
+      <span class="side-label">Search</span>
+    </button>
     <button class="add-btn" id="addBtn" aria-label="Paste a Spotify or YouTube link">
       <span class="add-plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></span>
       <span class="side-label">Paste a link</span>
@@ -355,6 +354,8 @@
                 <dt><kbd>S</kbd></dt><dd>Shuffle on / off</dd>
                 <dt><kbd>[</kbd> <kbd>]</kbd> <kbd>\</kbd></dt><dd>Slower / faster / back to normal speed and pitch</dd>
                 <dt><kbd>Q</kbd> <kbd>L</kbd></dt><dd>Queue / lyrics</dd>
+                <dt><kbd>H</kbd></dt><dd>Like this song</dd>
+                <dt><kbd>Ctrl</kbd> <kbd>F</kbd></dt><dd>Search</dd>
                 <dt><kbd>Ctrl</kbd> <kbd>,</kbd></dt><dd>Options</dd>
                 <dt><kbd>F10</kbd></dt><dd>Open the menus</dd>
                 <dt><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>M</kbd></dt><dd>Mini player (Esc to come back)</dd>
@@ -417,6 +418,28 @@
     </form>
   </div>
 
+  <div class="modal" id="searchModal">
+    <div class="modal-card glass search-card" role="dialog" aria-label="Search">
+      <div class="modal-title">Search</div>
+      <form class="search-bar">
+        <input type="text" placeholder="Song or artist" aria-label="Song or artist" autocomplete="off" spellcheck="false" enterkeyhint="search">
+        <button type="submit" class="btn search-go">Search</button>
+      </form>
+      <div class="search-list"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="nameModal">
+    <form class="modal-card glass" id="nameForm">
+      <div class="modal-title" id="nameTitle">New playlist</div>
+      <input id="nameInput" type="text" placeholder="Name" aria-label="Playlist name" maxlength="100" autocomplete="off" spellcheck="false">
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="nameCancel">Cancel</button>
+        <button type="submit" class="btn">Save</button>
+      </div>
+    </form>
+  </div>
+
   <div class="modal" id="helpModal">
     <div class="modal-card glass help">
       <div class="modal-title">Shortcuts</div>
@@ -427,6 +450,8 @@
         <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Volume</dd>
         <dt><kbd>M</kbd></dt><dd>Mute</dd>
         <dt><kbd>S</kbd></dt><dd>Shuffle</dd>
+        <dt><kbd>H</kbd></dt><dd>Like this song</dd>
+        <dt><kbd>Ctrl</kbd> + <kbd>F</kbd></dt><dd>Search</dd>
         <dt><kbd>Q</kbd> / <kbd>L</kbd></dt><dd>Queue / lyrics</dd>
         <dt><kbd>Ctrl</kbd> + <kbd>V</kbd></dt><dd>Play a pasted Spotify or YouTube link</dd>
         <dt><kbd>Ctrl</kbd> + <kbd>,</kbd></dt><dd>Options</dd>

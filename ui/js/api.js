@@ -99,6 +99,20 @@ async function mockInvoke(cmd, args = {}) {
       await wait(450);
       return structuredClone(DEMO);
     }
+    case 'search_songs': {
+      await wait(500);
+      if (/fail/.test(args.query)) throw "Couldn't reach YouTube. Check your internet connection";
+      if (/zzz/.test(args.query)) return [];
+      return Array.from({ length: 14 }, (_, i) => ({
+        id: `yt-mock${args.query.length}x${i}`,
+        ytId: `mock${args.query.length}x${i}`,
+        title: `${args.query}${i ? ` (Version ${i + 1})` : ''}`,
+        artist: ['Aurora Vale', 'The Quiet Hours', 'Kasumi'][i % 3],
+        durationMs: (180 + i * 7) * 1000,
+        explicit: i === 2,
+        art: ART[i % 2],
+      }));
+    }
     case 'track_art':
       return ART[0];
     case 'prepare_track':
