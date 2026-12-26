@@ -45,6 +45,9 @@ let pos = 0;
 let playToken = 0;
 let xfStarted = false;
 let failStreak = 0;
+let platter = null; // key of the song whose record is on the turntable
+let seekN = 0; // counts seeks; positions from before the latest one are ignored
+let xfFailed = null; // key of a song that couldn't be crossfaded into, so it isn't tried over and over
 let autoplayIntent = false; // the current song is playing, or is about to
 let lastMediaPush = 0;
 const prepared = new Map(); // track id -> local path
@@ -190,7 +193,7 @@ function sleepTick() {
   if (sleep.mode === 'timed') {
     const left = (sleep.endAt - Date.now()) / 1000;
     if (left <= 0) {
-      if (playing) togglePlay(); // pause first, so the volume drop is not heard
+      if (playing || loadingSong()) togglePlay(); // pause first, so the volume drop is not heard
       return sleepStop();
     }
     if (left <= SLEEP_FADE) invoke('audio_volume', { volume: (S.muted ? 0 : S.volume) * (left / SLEEP_FADE) });
@@ -440,10 +443,11 @@ function hideToTray() {
   if (!PLAT.mobile) appWindow?.hide();
 }
 
-function quit() {
-  save(0);
-  setTimeout(() => invoke('quit_app'), 80);
+async function quit() {
+  await within(saveNow(), 1000);
+  invoke('quit_app');
 }
+listen('quit-requested', quit);
 
 async function updateEngine() {
   toast('Updating the YouTube engine…', 'info', { id: 'upd', sticky: true });
@@ -614,7 +618,7 @@ function showUpdateCard(on) {
 $('updLater').addEventListener('click', () => showUpdateCard(false));
 $('updGo').addEventListener('click', async () => {
   $('updGo').disabled = true;
-  await invoke('save_state', { state: { v: 1, ...S, position: pos || S.position } }).catch(() => {});
+  await saveNow();
   invoke('update_apply')
     .catch((e) => toast(`Update failed: ${e}`, 'error'))
     .finally(() => ($('updGo').disabled = false));
@@ -623,10 +627,11 @@ $('updGo').addEventListener('click', async () => {
 let saveTimer = 0;
 function save(delay = 700) {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const state = { v: 1, ...S, position: pos || S.position };
-    invoke('save_state', { state }).catch(() => {});
-  }, delay);
+  saveTimer = setTimeout(saveNow, delay);
+}
+function saveNow() {
+  clearTimeout(saveTimer);
+  return invoke('save_state', { state: { v: 1, ...S, position: pos || S.position } }).catch(() => {});
 }
 
 // ------------------------------------------------------------------ toasts & status
@@ -777,7 +782,9 @@ function setPlayingUI(on) {
   playing = on;
   ambient.calm = !on;
   app.classList.toggle('playing', on);
-  $('playBtn').setAttribute('aria-label', on ? 'Pause' : 'Play');
+  const pending = !on && loadingSong(); // the button already offers to stop it
+  app.classList.toggle('pending', pending);
+  $('playBtn').setAttribute('aria-label', on || pending ? 'Pause' : 'Play');
   pushMedia(true);
 }
 
@@ -832,7 +839,7 @@ async function loadLyrics(track) {
     lyricCache.set(track.id, res);
     if (currentTrack()?.id === track.id) lyrics.set(res);
   } catch {
-    if (currentTrack()?.id === track.id) lyrics.set(null);
+    if (currentTrack()?.id === track.id) lyrics.message("Couldn't load the lyrics", 'Check your internet connection.');
   }
 }
 
@@ -857,6 +864,7 @@ async function playIndex(i, { autoplay = true, start = 0, transition = 'swap' } 
   const token = ++playToken;
   const dir = i >= S.index ? 1 : -1;
   xfStarted = false;
+  xfFailed = null;
   S.index = i;
   S.position = start;
   col.lastIndex = i;
@@ -868,9 +876,9 @@ async function playIndex(i, { autoplay = true, start = 0, transition = 'swap' } 
   save();
 
   if (deck && playing) invoke('audio_pause');
+  deck = 0;
   setPlayingUI(false);
   tt.setPlaying(false);
-  deck = 0;
 
   showTrack(track, col, dir);
   showProgress(start, duration);
@@ -879,6 +887,7 @@ async function playIndex(i, { autoplay = true, start = 0, transition = 'swap' } 
   const art = await artFor(track);
   if (token !== playToken) return;
   applyPalette(art);
+  platter = track.k;
   const swapped = transition === 'swap' ? tt.swap(art) : Promise.resolve(true);
 
   const cached = prepared.has(track.id);
@@ -899,6 +908,10 @@ async function playIndex(i, { autoplay = true, start = 0, transition = 'swap' } 
     toast(`Couldn't find “${track.title}” — ${String(e).slice(0, 120)}`, 'error');
     const onward = nextIndex();
     if (autoplay && failStreak < 3 && onward >= 0) setTimeout(() => token === playToken && playIndex(onward), 1400);
+    else {
+      autoplayIntent = false;
+      setPlayingUI(false);
+    }
     return;
   }
   if (token !== playToken) return;
@@ -917,19 +930,41 @@ async function playIndex(i, { autoplay = true, start = 0, transition = 'swap' } 
   await within(tt.needleDown(duration ? start / duration : 0), 2500);
   if (token !== playToken) return;
   try {
-    const res = await invoke('audio_load', { path, start, autoplay: true });
+    const load = () => invoke('audio_load', { path, start, autoplay: true });
+    const res = await load().catch(async () => {
+      // The file may be gone (the cache was trimmed or cleared): get it again, once.
+      prepared.delete(track.id);
+      path = await prepare(track);
+      if (token !== playToken) throw 'replaced';
+      return load();
+    });
     if (token !== playToken) return;
     deck = res.deck;
-    if (res.duration > 1) duration = res.duration;
-    tt.duration = duration;
+    setLength(res.duration, track, col, art);
     tt.setPlaying(true);
     setPlayingUI(true);
     prefetchNext();
   } catch (e) {
+    if (token !== playToken) return;
     prepared.delete(track.id);
+    autoplayIntent = false;
+    setPlayingUI(false);
     toast(String(e), 'error');
     tt.hover();
   }
+}
+
+/** A song is on its way (being found or having its record put on) and will start by itself. */
+const loadingSong = () => autoplayIntent && !deck;
+
+/** The file knows its real length; the list may only have been close. */
+function setLength(secs, track, col, art) {
+  const listed = duration;
+  if (secs > 1) duration = secs;
+  tt.duration = duration;
+  if (Math.abs(duration - listed) < 1) return;
+  invoke('media_meta', { title: track.title, artist: track.artist, album: col.name, cover: art, duration }).catch(() => {});
+  if (fm) fm.song.duration = duration;
 }
 
 async function crossfadeTo(track, path, secs) {
@@ -969,13 +1004,19 @@ async function crossfadeTo(track, path, secs) {
     fmStart(track, col, duration);
     fxNewSong(track);
     prefetchNext();
+    platter = track.k;
     // The new song is already playing; the turntable catches up with a record swap.
     if (await tt.swap(art)) {
       if (token === playToken && playing) tt.needleDown(duration ? pos / duration : 0);
     }
-  } catch (e) {
+  } catch {
+    // Most likely the file is gone. Get it again and let this song play to its end; the next one
+    // then starts the ordinary way (which reports the error if there still is one).
+    if (token !== playToken) return;
+    xfFailed = track.k;
     xfStarted = false;
-    toast(String(e), 'error');
+    prepared.delete(track.id);
+    prepare(track).catch(() => {});
   }
 }
 
@@ -1004,8 +1045,19 @@ function togglePlay() {
     if (current()?.tracks.length) playIndex(0); // nothing on the platter (the playing song was removed)
     return;
   }
+  if (loadingSong()) {
+    // Still loading: this is "never mind". The song stays on the platter, paused at its start.
+    autoplayIntent = false;
+    ++playToken;
+    tt.setLoading(false);
+    queue.setLoading(S.index, false);
+    setStatus('');
+    tt.hover();
+    setPlayingUI(false);
+    return;
+  }
   if (!deck) {
-    playIndex(S.index, { start: S.position || 0, transition: tt.hasRecord ? 'none' : 'swap' });
+    playIndex(S.index, { start: S.position || 0, transition: tt.hasRecord && platter === track.k ? 'none' : 'swap' });
     return;
   }
   if (playing) {
@@ -1058,7 +1110,7 @@ function prev() {
 
 function seekTo(secs) {
   const d = duration || 0;
-  secs = clamp(secs, 0, Math.max(0, d - 0.5));
+  secs = d > 0 ? clamp(secs, 0, Math.max(0, d - 0.5)) : Math.max(0, secs);
   pos = secs;
   S.position = secs;
   rememberPos(secs);
@@ -1066,7 +1118,7 @@ function seekTo(secs) {
   showProgress(secs, d);
   tt.setProgress(d ? secs / d : 0);
   lyrics.update(secs, true);
-  if (deck) invoke('audio_seek', { secs });
+  if (deck) invoke('audio_seek', { secs, n: ++seekN });
   pushMedia(true);
   save();
 }
@@ -1105,7 +1157,7 @@ listen('audio', ({ payload: e }) => {
     tt.lower();
     setPlayingUI(true);
   }
-  if (e.deck !== deck) return;
+  if (e.deck !== deck || e.seek < seekN) return; // another song, or a position from before a jump
   pos = e.pos;
   rememberPos();
   if (e.dur > 1) duration = e.dur;
@@ -1129,7 +1181,7 @@ listen('audio', ({ payload: e }) => {
   // "Loop song" restarts instead (see onEnded); blending a song into itself sounds muddy.
   const ni = S.loop === 'one' ? -1 : nextIndex(true);
   const nextTrack = ni >= 0 ? current()?.tracks[ni] : null;
-  if (playing && nextTrack && S.crossfade > 0 && !xfStarted && duration > S.crossfade + 10) {
+  if (playing && nextTrack && S.crossfade > 0 && !xfStarted && nextTrack.k !== xfFailed && duration > S.crossfade + 10) {
     const remain = (duration - pos) / S.rate;
     if (remain <= S.crossfade) {
       const path = prepared.get(nextTrack.id);
@@ -1159,8 +1211,8 @@ listen('engine', ({ payload }) => onEngine(payload));
 listen('media-key', ({ payload: k }) => {
   switch (k.action) {
     case 'toggle': return togglePlay();
-    case 'play': return !playing && togglePlay();
-    case 'pause': return playing && togglePlay();
+    case 'play': return !playing && !loadingSong() && togglePlay();
+    case 'pause': return (playing || loadingSong()) && togglePlay();
     case 'next': return next();
     case 'prev': return prev();
     case 'seekBy': return seekTo(pos + (k.value || 0));
@@ -1588,16 +1640,19 @@ function bindBar(bar, { onMove, onEnd }) {
       const r = bar.getBoundingClientRect();
       return clamp((ev.clientX - r.left) / r.width, 0, 1);
     };
-    onMove(at(e));
-    const move = (ev) => onMove(at(ev));
+    let last = at(e);
+    onMove(last);
+    const move = (ev) => onMove((last = at(ev)));
     const up = (ev) => {
       bar.classList.remove('dragging');
       bar.removeEventListener('pointermove', move);
       bar.removeEventListener('pointerup', up);
-      onEnd(at(ev));
+      bar.removeEventListener('pointercancel', up);
+      onEnd(ev.type === 'pointercancel' ? last : at(ev)); // a cancelled touch has no useful position
     };
     bar.addEventListener('pointermove', move);
     bar.addEventListener('pointerup', up);
+    bar.addEventListener('pointercancel', up);
   });
 }
 
@@ -1679,8 +1734,9 @@ $('pasteForm').addEventListener('submit', (e) => {
 document.querySelectorAll('.modal').forEach((m) => m.addEventListener('pointerdown', (e) => e.target === m && openModal(m.id, false)));
 
 // keyboard
+const typing = (e) => !!e.target.closest?.('input:not([type="range"]), textarea');
 window.addEventListener('keydown', (e) => {
-  if (e.target.closest?.('input')) {
+  if (typing(e)) {
     if (e.key === 'Escape') openModal('pasteModal', false);
     return;
   }
@@ -1735,12 +1791,14 @@ window.addEventListener('keydown', (e) => {
 
 // Space belongs to play/pause: never let it also "click" whichever button has focus.
 window.addEventListener('keyup', (e) => {
-  if (e.key === ' ' && !e.target.closest?.('input')) e.preventDefault();
+  if (e.key === ' ' && !typing(e)) e.preventDefault();
 });
 document.addEventListener('pointerup', (e) => {
   const b = e.target.closest?.('button');
   if (b && e.pointerType === 'mouse') setTimeout(() => b.blur(), 0);
 });
+// The same for sliders: after a drag, the arrow keys skip in the song again instead of moving the slider.
+document.addEventListener('change', (e) => e.target.type === 'range' && e.target.blur());
 
 // Mini player (desktop): the same window made small and kept on top (see set_mini in lib.rs).
 // Same page, so playback, queue and every event keep working; the glow is switched off meanwhile
@@ -1787,7 +1845,7 @@ window.addEventListener('resize', () => {
   syncMaximized();
   if (S.tab === 'lyrics') lyrics.position(true);
 });
-window.addEventListener('beforeunload', () => save(0));
+window.addEventListener('beforeunload', saveNow);
 
 // ------------------------------------------------------------------ phone bottom sheet
 
@@ -1859,11 +1917,12 @@ async function boot() {
     loadLyrics(track);
     const art = await artFor(track);
     applyPalette(art);
+    platter = track.k;
     tt.placeRecord(art, duration ? pos / duration : 0);
     invoke('media_meta', { title: track.title, artist: track.artist, album: col.name, cover: art, duration }).catch(() => {});
     pushMedia(true);
     prepare(track).catch(() => {});
-    if (S.settings.autoplay) setTimeout(() => !deck && togglePlay(), 900);
+    if (S.settings.autoplay) setTimeout(() => !deck && !loadingSong() && togglePlay(), 900);
   } else {
     S.currentId = null;
     queue.render(null);

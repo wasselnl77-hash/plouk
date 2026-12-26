@@ -10,7 +10,10 @@
 
 use std::{
     sync::{
-        atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
+        atomic::{
+            AtomicU32, AtomicU64,
+            Ordering::{AcqRel, Acquire, Relaxed, Release},
+        },
         Arc,
     },
     time::Duration,
@@ -18,6 +21,37 @@ use std::{
 
 use rodio::{source::SeekError, Source};
 use signalsmith_stretch::Stretch;
+
+/// Where the engine asks a deck to jump. rodio's own seek goes through its speed stage, which
+/// multiplies the target by the speed (at 0.8x, 105 s became 84 s), and it waits for the sound
+/// card to answer. This slot is read right here, before the speed is applied.
+pub struct Seeker(AtomicU64);
+
+impl Default for Seeker {
+    fn default() -> Self {
+        Self(AtomicU64::new(NO_SEEK))
+    }
+}
+
+/// Bits of a NaN, never a real target.
+const NO_SEEK: u64 = u64::MAX;
+
+impl Seeker {
+    pub fn request(&self, secs: f64) {
+        self.0.store(secs.max(0.0).to_bits(), Release);
+    }
+
+    /// The jump that hasn't happened yet (while paused it waits for the music to go on).
+    pub fn pending(&self) -> Option<f64> {
+        let bits = self.0.load(Acquire);
+        (bits != NO_SEEK).then(|| f64::from_bits(bits))
+    }
+
+    /// Clears `secs` once it's done, unless a newer request came in meanwhile.
+    fn done(&self, secs: f64) {
+        let _ = self.0.compare_exchange(secs.to_bits(), NO_SEEK, AcqRel, Relaxed);
+    }
+}
 
 /// Frames per processing block (about 12 ms).
 const BLOCK: usize = 512;
@@ -30,6 +64,7 @@ pub struct Pitch<S> {
     shift: Arc<AtomicU32>,
     /// Song position in seconds (f64 bits), read by the engine.
     position: Arc<AtomicU64>,
+    seeker: Arc<Seeker>,
     /// Samples read from the song so far, counted from `base`.
     consumed: u64,
     base: f64,
@@ -46,13 +81,14 @@ pub struct Pitch<S> {
 }
 
 impl<S: Source<Item = f32>> Pitch<S> {
-    pub fn new(inner: S, shift: Arc<AtomicU32>, position: Arc<AtomicU64>) -> Self {
+    pub fn new(inner: S, shift: Arc<AtomicU32>, position: Arc<AtomicU64>, seeker: Arc<Seeker>) -> Self {
         let channels = inner.channels().max(1) as usize;
         let rate = inner.sample_rate().max(1);
         Self {
             inner,
             shift,
             position,
+            seeker,
             consumed: 0,
             base: 0.0,
             stretch: None,
@@ -70,6 +106,10 @@ impl<S: Source<Item = f32>> Pitch<S> {
 
     /// Reads the next block from the song and runs it through (or past) the stretcher.
     fn refill(&mut self) -> bool {
+        if let Some(secs) = self.seeker.pending() {
+            let _ = self.try_seek(Duration::from_secs_f64(secs));
+            self.seeker.done(secs);
+        }
         self.input.clear();
         while self.input.len() < BLOCK * self.channels {
             match self.inner.next() {
@@ -190,7 +230,7 @@ mod tests {
 
     fn run(semitones: f32) -> (usize, f32) {
         let tone = SineWave::new(440.0).take_duration(Duration::from_secs(2));
-        let out: Vec<f32> = Pitch::new(tone, Arc::new(AtomicU32::new(semitones.to_bits())), Default::default()).collect();
+        let out: Vec<f32> = Pitch::new(tone, Arc::new(AtomicU32::new(semitones.to_bits())), Default::default(), Default::default()).collect();
         (out.len(), freq(&out, 48_000.0))
     }
 
@@ -202,5 +242,57 @@ mod tests {
         assert!((f12 - 880.0).abs() < 15.0, "octave up at {f12} Hz");
         // Same length, give or take the stretcher's tail: the tempo doesn't change.
         assert!((n12 as i64 - n0 as i64).abs() < 48_000 / 5, "{n0} vs {n12} samples");
+    }
+
+    /// A 200 second "song" whose samples are the time they belong to.
+    struct Clock(u64);
+    const HZ: u32 = 1000;
+
+    impl Iterator for Clock {
+        type Item = f32;
+        fn next(&mut self) -> Option<f32> {
+            let t = self.0 as f32 / HZ as f32;
+            self.0 += 1;
+            (t < 200.0).then_some(t)
+        }
+    }
+
+    impl Source for Clock {
+        fn current_frame_len(&self) -> Option<usize> {
+            None
+        }
+        fn channels(&self) -> u16 {
+            1
+        }
+        fn sample_rate(&self) -> u32 {
+            HZ
+        }
+        fn total_duration(&self) -> Option<Duration> {
+            Some(Duration::from_secs(200))
+        }
+        fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+            self.0 = (pos.as_secs_f64() * HZ as f64) as u64;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_seek_lands_where_asked_at_any_speed() {
+        for speed in [0.5, 0.8, 1.0, 1.5] {
+            let (position, seeker) = (Arc::new(AtomicU64::default()), Arc::new(Seeker::default()));
+            let mut song = Pitch::new(Clock(0), Default::default(), position.clone(), seeker.clone()).speed(speed);
+            song.by_ref().take(3000).for_each(drop);
+
+            // Two quick taps: only the last one counts, and it's reported before it has happened.
+            seeker.request(100.0);
+            seeker.request(105.0);
+            assert_eq!(seeker.pending(), Some(105.0));
+
+            let heard: Vec<f32> = song.by_ref().take(BLOCK * 2).collect();
+            assert!((heard[BLOCK + 1] - 105.0).abs() < 1.1, "at {speed}x the song went to {}", heard[BLOCK + 1]);
+            assert_eq!(seeker.pending(), None);
+            let at = f64::from_bits(position.load(Relaxed));
+            assert!((at - 105.0).abs() < 1.6, "at {speed}x the position says {at}");
+        }
     }
 }

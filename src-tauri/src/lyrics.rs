@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::spotify::http;
 
-const UA: &str = "Plouk/0.1.0 (desktop music player)";
+const UA: &str = concat!("Plouk/", env!("CARGO_PKG_VERSION"), " (music player)");
 
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -15,12 +15,11 @@ pub struct Lyrics {
     pub instrumental: bool,
 }
 
-async fn search(params: &[(&str, &str)]) -> Vec<Value> {
+async fn search(params: &[(&str, &str)]) -> Result<Vec<Value>, String> {
     let req = http().get("https://lrclib.net/api/search").header("User-Agent", UA).query(params);
-    match req.send().await {
-        Ok(r) => r.json::<Vec<Value>>().await.unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    // "Couldn't ask" is not "has no lyrics": the page only remembers real answers.
+    let res = req.send().await.and_then(|r| r.error_for_status()).map_err(|_| "Couldn't reach the lyrics service")?;
+    res.json().await.map_err(|_| "Unexpected answer from the lyrics service".into())
 }
 
 /// "Song - Remastered 2011" / "Song (feat. X)" → "Song"
@@ -36,9 +35,9 @@ fn clean_title(t: &str) -> &str {
 pub async fn find(title: &str, artist: &str, duration: f64) -> Result<Lyrics, String> {
     let artist = artist.split(',').next().unwrap_or(artist).trim();
     let title = clean_title(title);
-    let mut items = search(&[("track_name", title), ("artist_name", artist)]).await;
+    let mut items = search(&[("track_name", title), ("artist_name", artist)]).await?;
     if items.is_empty() {
-        items = search(&[("q", &format!("{title} {artist}"))]).await;
+        items = search(&[("q", &format!("{title} {artist}"))]).await?;
     }
 
     let off = |v: &Value| v["duration"].as_f64().map(|d| (d - duration).abs()).unwrap_or(30.0);

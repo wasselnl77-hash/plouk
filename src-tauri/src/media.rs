@@ -107,7 +107,7 @@ mod desktop {
                 return;
             }
             MediaControlEvent::Quit => {
-                app.exit(0);
+                crate::request_quit(app);
                 return;
             }
             _ => return,

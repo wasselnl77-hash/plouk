@@ -311,8 +311,8 @@ fn audio_pause(engine: State<'_, Engine>) {
 }
 
 #[tauri::command]
-fn audio_seek(engine: State<'_, Engine>, secs: f64) {
-    engine.send(Cmd::Seek(secs));
+fn audio_seek(engine: State<'_, Engine>, secs: f64, n: u64) {
+    engine.send(Cmd::Seek { secs, n });
 }
 
 #[tauri::command]
@@ -419,8 +419,19 @@ fn media_volume(media: State<'_, Media>, volume: f64) {
 
 #[tauri::command]
 fn load_state(app: AppHandle) -> Option<Value> {
-    let path = app.path().app_data_dir().ok()?.join("state.json");
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    read_state(&app.path().app_data_dir().ok()?)
+}
+
+/// The saved library. Every good one is copied aside at launch, so if the file is ever damaged
+/// (a crash or power cut while writing) the previous one is used instead of starting empty.
+fn read_state(dir: &std::path::Path) -> Option<Value> {
+    let (main, backup) = (dir.join("state.json"), dir.join("state.json.bak"));
+    let read = |p: &std::path::Path| serde_json::from_slice::<Value>(&std::fs::read(p).ok()?).ok().filter(Value::is_object);
+    if let Some(state) = read(&main) {
+        let _ = std::fs::copy(&main, &backup);
+        return Some(state);
+    }
+    read(&backup)
 }
 
 #[tauri::command]
@@ -428,13 +439,32 @@ fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = dir.join("state.json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(&state).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
+    let write = || -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut file, &bytes)?;
+        file.sync_all() // on disk before it takes the place of the old one
+    };
+    write().map_err(|e| e.to_string())?;
     std::fs::rename(tmp, dir.join("state.json")).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
+}
+
+/// Quitting from outside the page (tray, media widget, window close): the page saves first and
+/// then calls `quit_app`. If it doesn't answer, Plouk closes anyway.
+#[cfg_attr(mobile, allow(dead_code))]
+pub(crate) fn request_quit(app: &AppHandle) {
+    use tauri::Emitter;
+    let _ = app.emit("quit-requested", ());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        app.exit(0);
+    });
 }
 
 // ------------------------------------------------------------- mini player
@@ -528,7 +558,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
-            "quit" => app.exit(0),
+            "quit" => request_quit(app),
             action => {
                 let _ = app.emit("media-key", MediaKey::new(action));
             }
@@ -616,7 +646,7 @@ pub fn run() {
                     if window.state::<Prefs>().close_to_tray.load(Ordering::Relaxed) {
                         let _ = window.hide();
                     } else {
-                        window.app_handle().exit(0);
+                        request_quit(window.app_handle());
                     }
                 }
             }
@@ -680,4 +710,23 @@ pub fn run() {
             show_main(_app);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_state;
+
+    #[test]
+    fn a_damaged_library_falls_back_to_the_last_good_one() {
+        let dir = std::env::temp_dir().join(format!("plouk-state-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(read_state(&dir).is_none());
+        std::fs::write(dir.join("state.json"), br#"{"v":1,"library":[1]}"#).unwrap();
+        assert!(read_state(&dir).is_some());
+        for damaged in [&b""[..], br#"{"v":1,"libr"#, b"null"] {
+            std::fs::write(dir.join("state.json"), damaged).unwrap();
+            assert_eq!(read_state(&dir).unwrap()["library"][0], 1);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

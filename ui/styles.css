@@ -25,6 +25,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
 body {
   font-family: var(--font);
@@ -733,9 +734,9 @@ svg { display: block; }
 }
 .pp i:first-child { clip-path: polygon(0 0, 50% 25%, 50% 75%, 0 100%); }
 .pp i:last-child { clip-path: polygon(50% 25%, 100% 50%, 100% 50%, 50% 75%); }
-#app.playing .pp { transform: none; }
-#app.playing .pp i:first-child { clip-path: polygon(4% 0, 36% 0, 36% 100%, 4% 100%); }
-#app.playing .pp i:last-child { clip-path: polygon(64% 0, 96% 0, 96% 100%, 64% 100%); }
+#app:is(.playing, .pending) .pp { transform: none; }
+#app:is(.playing, .pending) .pp i:first-child { clip-path: polygon(4% 0, 36% 0, 36% 100%, 4% 100%); }
+#app:is(.playing, .pending) .pp i:last-child { clip-path: polygon(64% 0, 96% 0, 96% 100%, 64% 100%); }
 
 .vol { display: flex; align-items: center; gap: 4px; }
 .vol-bar { width: 92px; }
@@ -785,7 +786,6 @@ svg { display: block; }
 .chip svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 .chip:hover, .chip.open { background: rgba(255, 255, 255, 0.08); color: var(--text); }
 .chip.off { color: var(--text-3); }
-.chip[hidden] { display: none; }
 #sleepBtn { white-space: nowrap; }
 .popover {
   position: absolute;

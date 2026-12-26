@@ -74,6 +74,11 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # A release that fails its own tests stays a draft.
+      - name: Tests
+        if: runner.os == 'Linux'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: Build
         shell: bash
         env:

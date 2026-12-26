@@ -23,12 +23,14 @@ use tokio::sync::oneshot;
 use crate::{
     decode::FileSource,
     loudness,
-    pitch::Pitch,
+    pitch::{Pitch, Seeker},
     tone::{Tone, ToneGains},
 };
 
 const TICK: Duration = Duration::from_millis(10);
 const EMIT_EVERY: Duration = Duration::from_millis(33);
+/// Playing, but the song stands still for this long: the sound output is gone.
+const STALLED: Duration = Duration::from_millis(2500);
 const SPIN_DOWN: Duration = Duration::from_millis(320);
 const SPIN_UP: Duration = Duration::from_millis(260);
 
@@ -39,7 +41,9 @@ pub enum Cmd {
     Crossfade { path: String, secs: f64, reply: Reply },
     Play,
     Pause,
-    Seek(f64),
+    /// `n` counts the page's seeks and comes back in every tick, so the page can tell a position
+    /// from before the jump from one after it.
+    Seek { secs: f64, n: u64 },
     Volume(f32),
     /// Playback rate, like a turntable's pitch control: slower is also lower.
     Rate(f32),
@@ -65,6 +69,7 @@ struct Tick {
     playing: bool,
     level: f32,
     bass: f32,
+    seek: u64,
 }
 
 pub struct Engine {
@@ -249,6 +254,14 @@ struct Deck {
     norm_pending: bool,
     /// Where we are in the song, in seconds (f64 bits), kept by the pitch stage at any speed.
     position: Arc<AtomicU64>,
+    seeker: Arc<Seeker>,
+}
+
+impl Deck {
+    /// Song position in seconds; a jump counts from the moment it's asked for.
+    fn pos(&self) -> f64 {
+        self.seeker.pending().unwrap_or_else(|| f64::from_bits(self.position.load(Relaxed)))
+    }
 }
 
 struct Audio {
@@ -271,6 +284,9 @@ struct Audio {
     last_emit: Instant,
     normalize: bool,
     last_norm_check: Instant,
+    seeks: u64,
+    /// The last position that was different from the one before, and when that was.
+    moved: (u64, Instant),
 }
 
 impl Audio {
@@ -292,6 +308,8 @@ impl Audio {
             last_emit: Instant::now(),
             normalize: true,
             last_norm_check: Instant::now(),
+            seeks: 0,
+            moved: (0, Instant::now()),
         }
     }
 
@@ -326,11 +344,12 @@ impl Audio {
             }
             Cmd::Play => self.play(now),
             Cmd::Pause => self.pause(now),
-            Cmd::Seek(secs) => {
+            Cmd::Seek { secs, n } => {
+                self.seeks = n;
                 if let Some(deck) = self.current_deck() {
                     let max = if deck.duration > 1.0 { deck.duration - 0.4 } else { f64::MAX };
                     let to = secs.clamp(0.0, max);
-                    let _ = deck.sink.try_seek(Duration::from_secs_f64(to));
+                    deck.seeker.request(to);
                 }
             }
             Cmd::Volume(v) => self.volume = v.clamp(0.0, 1.0),
@@ -358,7 +377,7 @@ impl Audio {
         Ok(self.stream.as_ref().unwrap().1.clone())
     }
 
-    fn open(&mut self, path: &str, gain: Ramp) -> Result<Deck, String> {
+    fn open(&mut self, path: &str, start: f64, gain: Ramp) -> Result<Deck, String> {
         let handle = self.handle_stream()?;
         // A broken file must never take the whole engine down with it.
         let decoder = catch_unwind(AssertUnwindSafe(|| FileSource::open(Path::new(path))))
@@ -366,8 +385,12 @@ impl Audio {
         let duration = decoder.total_duration().map(|d| d.as_secs_f64()).unwrap_or(0.0);
         let levels = Arc::new(Levels::default());
         let position = Arc::new(AtomicU64::new(0f64.to_bits()));
+        let seeker = Arc::new(Seeker::default());
+        if start > 0.3 {
+            seeker.request(start);
+        }
         let source = Tone::new(
-            Pitch::new(Meter::new(decoder, levels.clone()), self.pitch.clone(), position.clone()),
+            Pitch::new(Meter::new(decoder, levels.clone()), self.pitch.clone(), position.clone(), seeker.clone()),
             self.tone.clone(),
         );
         let sink = Sink::try_new(&handle).map_err(|e| format!("Audio output error: {e}"))?;
@@ -381,7 +404,7 @@ impl Audio {
             loudness::spawn(&path);
         }
         let norm = Ramp::hold(measured.map(db_to_gain).unwrap_or(1.0));
-        Ok(Deck { id, sink, levels, duration, gain, retiring: false, path, norm, norm_pending: measured.is_none(), position })
+        Ok(Deck { id, sink, levels, duration, gain, retiring: false, path, norm, norm_pending: measured.is_none(), position, seeker })
     }
 
     fn retire_all(&mut self, len: Duration, shape: Shape, now: Instant) {
@@ -404,13 +427,10 @@ impl Audio {
         } else {
             Ramp::hold(1.0)
         };
-        let deck = self.open(path, gain)?;
+        let deck = self.open(path, start, gain)?;
         self.retire_all(Duration::from_millis(160), Shape::Linear, now);
         if !autoplay {
             deck.sink.pause();
-        }
-        if start > 0.3 {
-            let _ = deck.sink.try_seek(Duration::from_secs_f64(start));
         }
         let loaded = Loaded { deck: deck.id, duration: deck.duration };
         self.current = Some(deck.id);
@@ -418,13 +438,14 @@ impl Audio {
         self.playing = autoplay;
         self.pausing_until = None;
         self.speed = Ramp::hold(1.0);
+        self.moved = (u64::MAX, Instant::now()); // opening the output can take a while
         self.transport = Ramp::hold(if autoplay { 1.0 } else { 0.0 });
         Ok(loaded)
     }
 
     fn crossfade(&mut self, path: &str, secs: f64, now: Instant) -> Result<Loaded, String> {
         let len = Duration::from_secs_f64(secs.clamp(0.2, 20.0));
-        let deck = self.open(path, Ramp::new(0.0, 1.0, len, Shape::EqualIn))?;
+        let deck = self.open(path, 0.0, Ramp::new(0.0, 1.0, len, Shape::EqualIn))?;
         self.retire_all(len, Shape::EqualOut, now);
         let loaded = Loaded { deck: deck.id, duration: deck.duration };
         self.current = Some(deck.id);
@@ -461,6 +482,37 @@ impl Audio {
     fn current_deck(&self) -> Option<&Deck> {
         let id = self.current?;
         self.decks.iter().find(|d| d.id == id)
+    }
+
+    /// Headphones unplugged or the sound device gone: the output stops asking for audio and the song
+    /// stands still. Opens whatever output there is now and carries on from the same spot.
+    fn check_output(&mut self, now: Instant) {
+        let Some(deck) = self.current_deck().filter(|_| self.playing) else {
+            self.moved.1 = now;
+            return;
+        };
+        let raw = deck.position.load(Relaxed);
+        if raw != self.moved.0 {
+            self.moved = (raw, now);
+            return;
+        }
+        if now.duration_since(self.moved.1) < STALLED {
+            return;
+        }
+        let (id, pos, path) = (deck.id, deck.pos(), deck.path.to_string_lossy().into_owned());
+        self.moved.1 = now; // if this fails too, try again in a moment
+        eprintln!("[plouk] the sound output stopped, opening it again");
+        let old = self.stream.take();
+        match self.open(&path, pos, Ramp::new(0.0, 1.0, Duration::from_millis(200), Shape::Linear)) {
+            Ok(deck) => {
+                self.decks.clear();
+                self.decks.push(Deck { id, ..deck }); // the page keeps following the same deck
+            }
+            Err(e) => {
+                eprintln!("[plouk] no sound output yet: {e}");
+                self.stream = old;
+            }
+        }
     }
 
     fn tick(&mut self) {
@@ -517,6 +569,8 @@ impl Audio {
             }
         }
 
+        self.check_output(now);
+
         // Paused, the position only needs to arrive now and then.
         let every = if self.playing { EMIT_EVERY } else { EMIT_EVERY * 15 };
         if now.duration_since(self.last_emit) >= every {
@@ -525,11 +579,12 @@ impl Audio {
                 let (level, bass) = if self.playing { d.levels.read() } else { (0.0, 0.0) };
                 let tick = Tick {
                     deck: d.id,
-                    pos: f64::from_bits(d.position.load(Relaxed)),
+                    pos: d.pos(),
                     dur: d.duration,
                     playing: self.playing,
                     level,
                     bass,
+                    seek: self.seeks,
                 };
                 let _ = self.app.emit("audio", tick);
             }

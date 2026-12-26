@@ -66,6 +66,7 @@ function mockTick() {
     playing: mock.playing,
     level: mock.playing ? 0.12 + beat * 0.1 : 0,
     bass: mock.playing ? 0.04 + beat * 0.22 : 0,
+    seek: mock.seek || 0,
   });
   if (mock.pos >= mock.dur && mock.playing) {
     mock.playing = false;
@@ -137,6 +138,7 @@ async function mockInvoke(cmd, args = {}) {
       return;
     case 'audio_seek':
       mock.pos = args.secs;
+      mock.seek = args.n;
       return;
     case 'audio_stop':
       clearInterval(mock.timer);
