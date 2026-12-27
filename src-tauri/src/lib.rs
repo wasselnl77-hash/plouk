@@ -366,6 +366,11 @@ fn audio_normalize(engine: State<'_, Engine>, on: bool) {
     engine.send(Cmd::Normalize(on));
 }
 
+#[tauri::command]
+fn audio_eco(engine: State<'_, Engine>, on: bool) {
+    engine.send(Cmd::Eco(on));
+}
+
 // ------------------------------------------------------------- system
 
 #[tauri::command]
@@ -723,6 +728,7 @@ pub fn run() {
             update_apply,
             app_info,
             audio_normalize,
+            audio_eco,
             capture_window,
         ])
         .build(tauri::generate_context!())

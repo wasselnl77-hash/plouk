@@ -297,6 +297,10 @@ export class Queue {
     this.list.children[i]?.classList.toggle('loading', on);
   }
 
+  rest() {
+    this.eq.forEach((bar) => (bar.style.transform = ''));
+  }
+
   /** Little equalizer bars on the playing row. */
   pulse(level, playing) {
     if (!this.eq.length) return;

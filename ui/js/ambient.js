@@ -138,8 +138,11 @@ export class Ambient {
     this.t0 = performance.now();
     this.ripples = [];
     this.breath = 0;
-    this.paused = false;
-    this.calm = true; // music paused: the glow can drift at a lower frame rate
+    this._paused = false; // covered by the options panel or the mini player
+    this._calm = true; // no music: the glow stands still
+    this._lite = false; // lite mode: it always does
+    this.clock = 0; // only runs while the glow moves, so it goes on where it stopped
+    this.awake = false;
     this.drag = 0;
     this.dragTarget = 0;
     this.colors = DEFAULT_PALETTE.glow.map((c) => [...c]);
@@ -147,7 +150,6 @@ export class Ambient {
     this.to = this.colors.map((c) => [...c]);
     this.mixStart = 0;
     this.tint = [0.7, 0.64, 1];
-    this.frame = 0;
 
     try {
       this.gl = bgCanvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'low-power' });
@@ -161,12 +163,22 @@ export class Ambient {
     }
     this.resize();
     window.addEventListener('resize', () => this.resize());
-    this.loop = this.loop.bind(this);
-    requestAnimationFrame(this.loop);
+    document.addEventListener('visibilitychange', () => this.wake());
   }
 
-  time() {
-    return (performance.now() - this.t0) / 1000;
+  get paused() { return this._paused; }
+  set paused(on) { this._paused = on; this.wake(); }
+  get calm() { return this._calm; }
+  set calm(on) { this._calm = on; this.wake(); }
+  get lite() { return this._lite; }
+  set lite(on) { this._lite = on; this.wake(); }
+
+  /** Redrawing the glow makes the whole window redraw, so the loop only runs while something moves. */
+  wake() {
+    if (this.awake || !this.gl || document.hidden || this._paused) return;
+    this.awake = true;
+    this.last = 0;
+    requestAnimationFrame((now) => this.loop(now));
   }
 
   resize() {
@@ -182,6 +194,7 @@ export class Ambient {
     this.w = w;
     this.h = h;
     this.sizeFx(this.ripples.length > 0);
+    this.wake(); // resizing a canvas clears it
   }
 
   /** The ripple layer is full resolution only while ripples run; otherwise it's 1×1 and costs nothing. */
@@ -199,17 +212,20 @@ export class Ambient {
     this.to = glow.map((c) => [...c]);
     this.mixStart = performance.now();
     this.tint = accent.map((v) => v / 255);
+    this.wake();
   }
 
   ripple(clientX, clientY, strength = 1) {
     const r = this.bg.getBoundingClientRect();
-    this.ripples.push({ x: (clientX - r.left) / r.width, y: 1 - (clientY - r.top) / r.height, t: this.time(), s: strength });
+    this.ripples.push({ x: (clientX - r.left) / r.width, y: 1 - (clientY - r.top) / r.height, t: this.clock, s: strength });
+    this.wake();
     this.sizeFx(true);
     if (this.ripples.length > MAX_RIPPLES) this.ripples.shift();
   }
 
   setDragging(on) {
     this.dragTarget = on ? 1 : 0;
+    this.wake();
   }
 
   ripplesUniform(now) {
@@ -219,14 +235,14 @@ export class Ambient {
     return arr;
   }
 
-  loop() {
-    requestAnimationFrame(this.loop);
-    if (!this.gl || document.hidden || this.paused) return;
-    this.frame++;
-    const now = this.time();
-    const active = this.ripples.length > 0 || this.drag > 0.01 || this.dragTarget > 0;
-    // The glow moves slowly: 30 fps is plenty unless ripples run, 15 while paused, less in lite mode.
-    if (!active && this.frame % (this.lite ? (this.calm ? 6 : 4) : this.calm ? 4 : 2)) return;
+  loop(stamp) {
+    if (document.hidden || this._paused) {
+      this.awake = false;
+      return;
+    }
+    this.clock += this.last ? Math.min(0.2, (stamp - this.last) / 1000) : 0;
+    this.last = stamp;
+    const now = this.clock;
 
     const k = Math.min(1, (performance.now() - this.mixStart) / 1800);
     const e = k * k * (3 - 2 * k);
@@ -262,5 +278,12 @@ export class Ambient {
       this.fxDirty = this.ripples.length > 0;
       if (!this.fxDirty) this.sizeFx(false);
     }
+
+    const active = this.ripples.length > 0 || this.fxDirty || Math.abs(this.dragTarget - this.drag) > 0.01;
+    if (active) requestAnimationFrame((t) => this.loop(t));
+    else if (k < 1 || (!this._lite && (!this._calm || this.breath > 0.01))) {
+      // It drifts slowly: 20 fps looks the same as 60.
+      setTimeout(() => requestAnimationFrame((t) => this.loop(t)), 40);
+    } else this.awake = false;
   }
 }

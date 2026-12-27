@@ -52,6 +52,8 @@ pub enum Cmd {
     /// Bass and treble in dB, like an old amp's two knobs (see tone.rs).
     Tone { bass: f32, treble: f32 },
     Normalize(bool),
+    /// Lite mode or a window in the background: report the position 10 times a second, not 30.
+    Eco(bool),
     Stop,
 }
 
@@ -283,6 +285,7 @@ struct Audio {
     next_id: u64,
     last_emit: Instant,
     normalize: bool,
+    eco: bool,
     last_norm_check: Instant,
     seeks: u64,
     /// The last position that was different from the one before, and when that was.
@@ -307,6 +310,7 @@ impl Audio {
             next_id: 1,
             last_emit: Instant::now(),
             normalize: true,
+            eco: false,
             last_norm_check: Instant::now(),
             seeks: 0,
             moved: (0, Instant::now()),
@@ -359,6 +363,7 @@ impl Audio {
                 self.rate = Ramp::new(self.rate.value(now), r.clamp(0.5, 2.0), Duration::from_millis(250), Shape::Smooth)
             }
             Cmd::Normalize(on) => self.normalize = on,
+            Cmd::Eco(on) => self.eco = on,
             Cmd::Stop => {
                 for d in self.decks.drain(..) {
                     d.sink.stop();
@@ -572,7 +577,11 @@ impl Audio {
         self.check_output(now);
 
         // Paused, the position only needs to arrive now and then.
-        let every = if self.playing { EMIT_EVERY } else { EMIT_EVERY * 15 };
+        let every = match (self.playing, self.eco) {
+            (true, false) => EMIT_EVERY,
+            (true, true) => EMIT_EVERY * 3,
+            (false, _) => EMIT_EVERY * 15,
+        };
         if now.duration_since(self.last_emit) >= every {
             self.last_emit = now;
             if let Some(d) = self.current_deck() {

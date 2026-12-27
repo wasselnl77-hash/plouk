@@ -35,7 +35,8 @@ const STYLUS_BASE = Math.atan2(STYLUS.y, STYLUS.x) / D;
 
 export class Turntable {
   constructor(el) {
-    this.rate = 1; // playback speed; the record spins faster or slower with it
+    this._rate = 1; // playback speed; the record spins faster or slower with it
+    this.spin = null; // the steady turn, run by the compositor
     this.el = el;
     this.slot = el.querySelector('.record-slot');
     this.record = el.querySelector('.record');
@@ -71,6 +72,54 @@ export class Turntable {
     this.renderArm(true);
     this.bindScrub();
     this.loop = this.loop.bind(this);
+    this.awake = false;
+    this.still = false; // lite mode on computers: the record doesn't turn
+    this.lite = false;
+    this.wake();
+  }
+
+  get rate() { return this._rate; }
+  set rate(r) {
+    if (r === this._rate) return;
+    this._rate = r;
+    if (this.playing) this.wake();
+  }
+
+  /** Where the record is right now, also while it turns by itself. */
+  get angle() {
+    if (!this.spin) return this._angle;
+    const { anim, from, speed } = this.spin;
+    return (from + (speed * (Number(anim.currentTime) || 0)) / 1000) % 360;
+  }
+  set angle(deg) { this._angle = deg; }
+
+  /** At a steady speed the compositor turns the record by itself, with no work for the page. */
+  spinFreely() {
+    const from = this.angle;
+    const anim = this.record.animate([{ transform: `rotate(${from}deg)` }, { transform: `rotate(${from + 360}deg)` }], {
+      duration: 360000 / this.omega,
+      iterations: Infinity,
+    });
+    this.spin = { anim, from, speed: this.omega };
+  }
+
+  /** Takes the record back, exactly where it is now. */
+  catchSpin() {
+    if (!this.spin) return;
+    const at = this.angle;
+    this.spin.anim.cancel();
+    this.spin = null;
+    this.angle = at;
+    this.record.style.transform = `rotate(${at.toFixed(2)}deg)`;
+  }
+
+  /** The loop sleeps when nothing but a steady turn is going on. Everything that changes that calls this. */
+  wake() {
+    this.catchSpin();
+    this.awakeUntil = performance.now() + 1500;
+    if (this.awake) return;
+    this.awake = true;
+    this.last = null;
     requestAnimationFrame(this.loop);
   }
 
@@ -79,14 +128,13 @@ export class Turntable {
   }
 
   loop(now) {
-    requestAnimationFrame(this.loop);
     const dt = Math.min(0.05, (now - (this.last ?? now)) / 1000);
     this.last = now;
 
-    const target = this.playing ? RPM_DEG * this.rate : 0;
+    const target = this.playing && !this.still ? RPM_DEG * this.rate : 0;
     const k = target > this.omega ? 2.6 : 1.7;
     this.omega += (target - this.omega) * (1 - Math.exp(-dt * k));
-    if (!this.playing && this.omega < 0.3) this.omega = 0;
+    if (!target && this.omega < 0.3) this.omega = 0;
     if (this.omega || this.scratch) {
       this.angle = (this.angle + this.omega * dt + this.scratch) % 360;
       this.scratch = 0;
@@ -98,12 +146,21 @@ export class Turntable {
       this.theta += (t - this.theta) * (1 - Math.exp(-dt * 9));
     }
     this.renderArm();
+
+    const steady = this.mode !== 'anim' && this.mode !== 'drag' && now > this.awakeUntil;
+    if (steady && !target && !this.omega) this.awake = false;
+    else if (steady && target && Math.abs(target - this.omega) < 0.5) {
+      this.omega = target;
+      this.awake = false;
+      this.spinFreely();
+    }
+    else requestAnimationFrame(this.loop);
   }
 
   renderArm(force = false) {
     // The arm creeps a hair every frame; redrawing it (and its blurred shadow) only once it has moved
     // a visible amount keeps it looking identical at a fraction of the cost.
-    if (!force && Math.abs(this.drawnTheta - this.theta) < 0.02 && this.drawnLift === this.lift) return;
+    if (!force && Math.abs(this.drawnTheta - this.theta) < (this.lite ? 0.12 : 0.06) && this.mode === 'track' && this.drawnLift === this.lift) return;
     this.drawnTheta = this.theta;
     this.drawnLift = this.lift;
     const s = 1 + this.lift * 0.022;
@@ -123,27 +180,43 @@ export class Turntable {
   armTo(theta, ms, easing = ease.inOutCubic) {
     this.armTween?.cancel();
     this.mode = 'anim';
+    this.wake();
     this.armTween = tween(this.theta, theta, ms, easing, (v) => (this.theta = v));
     return this.armTween;
   }
 
   liftTo(v, ms) {
+    this.wake();
     this.liftTween?.cancel();
     this.liftTween = tween(this.lift, v, ms, ease.outCubic, (x) => (this.lift = x));
     return this.liftTween;
   }
 
   setArt(url) {
+    if (this.still) {
+      // A record that doesn't turn shows its cover the right way up.
+      this.angle = 0;
+      this.record.style.transform = '';
+    }
     this.label.style.backgroundImage = url ? `url("${url}")` : '';
   }
 
   setPlaying(on) {
     this.playing = on;
     this.el.classList.toggle('spinning', on);
+    this.wake();
   }
 
   setProgress(p) {
-    if (this.mode !== 'drag') this.progress = clamp(p, 0, 1);
+    if (this.mode === 'drag') return;
+    this.progress = clamp(p, 0, 1);
+    if (this.awake) return;
+    // The loop sleeps: a creeping arm is moved from here, a jump gets its swing.
+    const t = this.angleFor(this.progress);
+    if (this.mode !== 'track' || Math.abs(t - this.theta) < 0.01) return;
+    if (Math.abs(t - this.theta) > 0.5) return this.wake();
+    this.theta = t;
+    this.renderArm();
   }
 
   setLoading(on) {
@@ -205,6 +278,7 @@ export class Turntable {
     this.progress = clamp(p, 0, 1);
     this.theta = this.angleFor(this.progress);
     this.lift = 0.5;
+    this.wake();
     this.mode = 'track';
     this.slot.animate([{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], {
       duration: 900,
@@ -307,6 +381,7 @@ export class Turntable {
         this.scratch += clamp((prog - this.progress) * this.duration * RPM_DEG * 0.35, -60, 60);
         this.theta = th;
         this.progress = prog;
+        this.wake();
         this.showBubble(prog);
         this.onScrub(prog, false);
       };
