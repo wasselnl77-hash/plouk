@@ -107,10 +107,7 @@ svg { display: block; }
   background:
     radial-gradient(circle, #0b0b0d 0 14%, var(--accent) 15% 36%, #141418 37% 100%);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent);
-  animation: spin 3.6s linear infinite;
-  animation-play-state: paused;
 }
-#app.playing:not(.lite) .wm-disc { animation-play-state: running; }
 .win-controls { display: flex; gap: 4px; }
 .win-btn {
   width: 32px;

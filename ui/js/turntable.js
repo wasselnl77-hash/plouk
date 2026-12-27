@@ -75,6 +75,8 @@ export class Turntable {
     this.awake = false;
     this.still = false; // lite mode on computers: the record doesn't turn
     this.lite = false;
+    this._fps = 0; // frames a second for the steady turn; 0: every frame the screen has
+    this.onFrame = null; // called with the frames drawn here, so other effects can share them
     this.wake();
   }
 
@@ -83,6 +85,16 @@ export class Turntable {
     if (r === this._rate) return;
     this._rate = r;
     if (this.playing) this.wake();
+  }
+
+  /** True while this loop draws frames that others can join. */
+  get drawing() { return this.awake && !document.hidden; }
+
+  get fps() { return this._fps; }
+  set fps(n) {
+    if (n === this._fps) return;
+    this._fps = n;
+    this.wake();
   }
 
   /** Where the record is right now, also while it turns by itself. */
@@ -128,7 +140,7 @@ export class Turntable {
   }
 
   loop(now) {
-    const dt = Math.min(0.05, (now - (this.last ?? now)) / 1000);
+    const dt = Math.min(0.15, (now - (this.last ?? now)) / 1000);
     this.last = now;
 
     const target = this.playing && !this.still ? RPM_DEG * this.rate : 0;
@@ -146,11 +158,17 @@ export class Turntable {
       this.theta += (t - this.theta) * (1 - Math.exp(-dt * 9));
     }
     this.renderArm();
+    this.onFrame?.(now);
 
     const steady = this.mode !== 'anim' && this.mode !== 'drag' && now > this.awakeUntil;
     if (steady && !target && !this.omega) this.awake = false;
     else if (steady && target && Math.abs(target - this.omega) < 0.5) {
       this.omega = target;
+      if (this._fps) {
+        // A little early, so the frame isn't missed; the angle follows the real time anyway.
+        setTimeout(() => requestAnimationFrame(this.loop), 1000 / this._fps - 12);
+        return;
+      }
       this.awake = false;
       this.spinFreely();
     }

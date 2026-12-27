@@ -141,6 +141,8 @@ export class Ambient {
     this._paused = false; // covered by the options panel or the mini player
     this._calm = true; // no music: the glow stands still
     this._lite = false; // lite mode: it always does
+    this.waiting = false; // for the next shared frame (see tick)
+    this.shared = () => false; // is someone else drawing frames right now?
     this.clock = 0; // only runs while the glow moves, so it goes on where it stopped
     this.awake = false;
     this.drag = 0;
@@ -175,6 +177,10 @@ export class Ambient {
 
   /** Redrawing the glow makes the whole window redraw, so the loop only runs while something moves. */
   wake() {
+    if (this.waiting) {
+      this.waiting = false;
+      requestAnimationFrame((now) => this.loop(now));
+    }
     if (this.awake || !this.gl || document.hidden || this._paused) return;
     this.awake = true;
     this.last = 0;
@@ -235,6 +241,13 @@ export class Ambient {
     return arr;
   }
 
+  /** A frame is being drawn anyway: move the glow along with it. */
+  tick(stamp) {
+    if (!this.waiting || stamp - this.last < 40) return;
+    this.waiting = false;
+    this.loop(stamp);
+  }
+
   loop(stamp) {
     if (document.hidden || this._paused) {
       this.awake = false;
@@ -283,7 +296,8 @@ export class Ambient {
     if (active) requestAnimationFrame((t) => this.loop(t));
     else if (k < 1 || (!this._lite && (!this._calm || this.breath > 0.01))) {
       // It drifts slowly: 20 fps looks the same as 60.
-      setTimeout(() => requestAnimationFrame((t) => this.loop(t)), 40);
+      if (this.shared()) this.waiting = true;
+      else setTimeout(() => requestAnimationFrame((t) => this.loop(t)), 40);
     } else this.awake = false;
   }
 }

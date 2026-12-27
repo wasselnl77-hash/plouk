@@ -119,9 +119,6 @@ function applySettings() {
     ambient.lite = lite;
     ambient.resize();
     tt.lite = lite;
-    // Every frame of a turning record redraws the window. Phones do that cheaply, laptops don't.
-    tt.still = lite && !PLAT.mobile;
-    tt.wake();
     queue.rest(); // lite mode shows still bars
     easeOff();
   }
@@ -810,15 +807,26 @@ function showProgress(p, d) {
   if (dur !== shown.dur) $('tDur').textContent = shown.dur = dur;
 }
 
-/** In the background or in lite mode the glow stands still and the engine reports less often. */
-let eco = null;
+/**
+ * Every frame of a turning record redraws the whole window. Phones do that cheaply, laptops don't:
+ * there everything moves at 30 frames a second, and the picture rests while you're in another app
+ * (not the mini player, that one is for looking at) and in lite mode. The music isn't touched.
+ */
+let resting = null;
 function easeOff() {
-  const back = !document.hasFocus();
-  ambient.calm = !playing || back;
-  const want = ambient.lite || back;
-  if (want === eco) return;
-  eco = want;
-  invoke('audio_eco', { on: want }).catch(() => {});
+  const away = !PLAT.mobile && !document.hasFocus() && !app.classList.contains('mini');
+  ambient.calm = !playing || away;
+  tt.fps = PLAT.mobile ? 0 : 30;
+  const still = !PLAT.mobile && (ambient.lite || away);
+  if (still !== tt.still) {
+    tt.still = still;
+    tt.wake();
+  }
+  const rest = ambient.lite || away;
+  if (rest === resting) return;
+  resting = rest;
+  if (rest) queue.rest();
+  invoke('audio_eco', { on: rest }).catch(() => {});
 }
 window.addEventListener('focus', easeOff);
 window.addEventListener('blur', easeOff);
@@ -826,7 +834,7 @@ window.addEventListener('blur', easeOff);
 function setPlayingUI(on) {
   playing = on;
   easeOff();
-  if (!on && !ambient.lite) beat(); // let the glow and the bars settle
+  if (!on && !resting) beat(); // let the glow and the bars settle
   app.classList.toggle('playing', on);
   const pending = !on && loadingSong(); // the button already offers to stop it
   app.classList.toggle('pending', pending);
@@ -1215,7 +1223,7 @@ listen('audio', ({ payload: e }) => {
   fmTick();
   // Lite mode moves the bar and the arm once a second, together with the clock.
   const second = Math.floor(pos);
-  if (!scrubbingBar && tt.mode !== 'drag' && (!ambient.lite || second !== shownSecond || !playing)) {
+  if (!scrubbingBar && tt.mode !== 'drag' && (!resting || second !== shownSecond || !playing)) {
     shownSecond = second;
     showProgress(pos, duration);
     tt.setProgress(duration ? pos / duration : 0);
@@ -1224,7 +1232,7 @@ listen('audio', ({ payload: e }) => {
   bassPeak = Math.max(bassPeak * 0.996, e.bass, 0.02);
   breathTarget = playing ? Math.pow(Math.min(1, e.bass / bassPeak), 1.7) : 0;
   lastLevel = playing ? Math.min(1, e.level * 3.2) : 0;
-  if (playing && !ambient.lite) beat();
+  if (playing && !resting) beat();
   pushMedia();
   if (playing && performance.now() - lastSave > 10000) {
     lastSave = performance.now();
@@ -1280,25 +1288,37 @@ listen('media-key', ({ payload: k }) => {
 const halo = document.querySelector('.halo');
 let drawnBreath = -1;
 let beatDue = false;
-/** Halo, glow and equalizer move with the engine's own updates (about 30 a second), and stop with them. */
+let lastBeat = 0;
+/** Halo, glow and equalizer move with the engine's own updates, and stop with them. */
 function beat() {
   if (beatDue || document.hidden) return;
   beatDue = true;
-  requestAnimationFrame(() => {
-    beatDue = false;
-    breath += (breathTarget - breath) * (breathTarget > breath ? 0.5 : 0.12);
-    if (!playing) breathTarget *= 0.8;
-    // Set the halo directly (a CSS variable on #deck restyled the whole deck every frame).
-    if (Math.abs(breath - drawnBreath) > 0.004) {
-      drawnBreath = breath;
-      halo.style.opacity = (0.38 + breath * 0.5).toFixed(3);
-      halo.style.transform = `scale(${(0.96 + breath * 0.05).toFixed(4)})`;
-    }
-    ambient.breath = breath;
-    queue.pulse(lastLevel, playing);
-    if (!playing && breath > 0.005) setTimeout(beat, 33);
-  });
+  if (!tt.drawing) requestAnimationFrame(() => drawBeat());
 }
+function drawBeat() {
+  if (!beatDue) return;
+  beatDue = false;
+  breath += (breathTarget - breath) * (breathTarget > breath ? 0.5 : 0.12);
+  if (!playing) breathTarget *= 0.8;
+  // Set the halo directly (a CSS variable on #deck restyled the whole deck every frame).
+  if (Math.abs(breath - drawnBreath) > 0.004) {
+    drawnBreath = breath;
+    halo.style.opacity = (0.38 + breath * 0.5).toFixed(3);
+    halo.style.transform = `scale(${(0.96 + breath * 0.05).toFixed(4)})`;
+  }
+  ambient.breath = breath;
+  queue.pulse(lastLevel, playing);
+  if (!playing && breath > 0.005) setTimeout(beat, 33);
+}
+// Every separate frame redraws the whole window, so everything that moves shares the record's.
+ambient.shared = () => tt.drawing;
+tt.onFrame = (now) => {
+  if (now - lastBeat > 28) {
+    lastBeat = now;
+    drawBeat();
+  }
+  ambient.tick(now);
+};
 
 // ------------------------------------------------------------------ library
 
@@ -1997,6 +2017,7 @@ async function setMini(on) {
     ambient.paused = mini;
     toast(String(e), 'error');
   }
+  easeOff();
 }
 $('miniBack').addEventListener('click', () => setMini(false));
 
