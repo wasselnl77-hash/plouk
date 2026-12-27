@@ -100,7 +100,6 @@ export class Warp {
     this.ambient = ambient;
     this.amt = 0;
     this.live = false;
-    this.cssAnims = [];
     this.t0 = performance.now();
     try {
       const gl = (this.gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false }));
@@ -322,36 +321,40 @@ export class Warp {
     }
   }
 
-  /** Fallback without a snapshot: each piece zooms out of the centre and fades. */
-  cssWarp(out) {
-    const app = document.getElementById('app').getBoundingClientRect();
-    const cx = app.left + app.width / 2;
-    const cy = app.top + app.height / 2;
-    const old = this.cssAnims;
-    this.cssAnims = PIECES.map((sel) => document.querySelector(sel))
-      .filter(Boolean)
-      .map((el) => {
-        const r = el.getBoundingClientRect();
-        el.style.transformOrigin = `${cx - r.left}px ${cy - r.top}px`;
-        // Transform and opacity only: an animated blur over the whole interface is drawn on the CPU
-        // by WebKitGTK (Wayland has no snapshot, so it lands here) and made the way back stutter.
-        const rest = { transform: 'scale(1) rotate(0deg)', opacity: 1 };
-        const warped = { transform: 'scale(1.14) rotate(1.5deg)', opacity: 0.22 };
-        return el.animate(out ? [rest, warped] : [warped, rest], {
-          duration: out ? 700 : 560,
-          easing: 'cubic-bezier(.65,0,.35,1)',
-          fill: 'forwards',
-        });
-      });
-    old.forEach((a) => a.cancel());
-    const all = Promise.all(this.cssAnims.map((a) => a.finished.catch(() => {})));
-    if (!out) {
-      all.then(() => {
-        this.cssAnims.forEach((a) => a.cancel());
-        this.cssAnims = [];
-        PIECES.forEach((sel) => document.querySelector(sel)?.style.removeProperty('transform-origin'));
+  /**
+   * Fallback without a snapshot: each piece zooms out of the centre and fades.
+   * Moved from here frame by frame, on purpose. As a CSS transition or a Web Animation the graphics
+   * side runs it, and when that ends WebKitGTK now and then shows the whole window enlarged and
+   * shifted for one frame.
+   */
+  async cssWarp(out) {
+    this.cssTween?.cancel();
+    clearTimeout(this.cssTimer);
+    if (out && !this.cssAt) {
+      // Measured only while nothing is enlarged. The way back needs the very same centre.
+      const app = document.getElementById('app').getBoundingClientRect();
+      const cx = app.left + app.width / 2;
+      const cy = app.top + app.height / 2;
+      this.pieces = PIECES.map((sel) => document.querySelector(sel)).filter(Boolean);
+      const rects = this.pieces.map((el) => el.getBoundingClientRect());
+      this.pieces.forEach((el, i) => {
+        el.style.transformOrigin = `${cx - rects[i].left}px ${cy - rects[i].top}px`;
+        el.style.transition = 'none';
+        el.style.willChange = 'transform, opacity';
       });
     }
-    return all;
+    const set = (v) => {
+      this.cssAt = v;
+      this.pieces.forEach((el) => {
+        el.style.transform = v ? `scale(${(1 + 0.14 * v).toFixed(4)}) rotate(${(1.5 * v).toFixed(3)}deg)` : '';
+        el.style.opacity = v ? (1 - 0.78 * v).toFixed(3) : '';
+      });
+    };
+    this.cssTween = tween(this.cssAt || 0, out ? 1 : 0, out ? 700 : 560, ease.inOutCubic, set);
+    if (!(await this.cssTween) || out) return;
+    // Nothing visible changes any more; let the last frame settle before tidying up.
+    this.cssTimer = setTimeout(() => {
+      this.pieces.forEach((el) => ['transition', 'transform-origin', 'will-change'].forEach((k) => el.style.removeProperty(k)));
+    }, 600);
   }
 }
