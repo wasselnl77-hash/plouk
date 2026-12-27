@@ -331,7 +331,6 @@ let fxSong = null; // the song the speed and pitch were set for
 function setRate(r) {
   S.rate = Math.round(clamp(r, 0.5, 1.5) * 20) / 20;
   invoke('audio_rate', { rate: S.rate }).catch(() => {});
-  tt.rate = S.rate;
   applyFx();
 }
 function setPitch(p) {
@@ -809,14 +808,13 @@ function showProgress(p, d) {
 
 /**
  * Every frame of a turning record redraws the whole window. Phones do that cheaply, laptops don't:
- * there everything moves at 30 frames a second, and the picture rests while you're in another app
- * (not the mini player, that one is for looking at) and in lite mode. The music isn't touched.
+ * there the picture rests while you're in another app (not the mini player, that one is for looking
+ * at) and in lite mode. The music isn't touched.
  */
 let resting = null;
 function easeOff() {
   const away = !PLAT.mobile && !document.hasFocus() && !app.classList.contains('mini');
   ambient.calm = !playing || away;
-  tt.fps = PLAT.mobile ? 0 : 30;
   const still = !PLAT.mobile && (ambient.lite || away);
   if (still !== tt.still) {
     tt.still = still;
@@ -1287,38 +1285,27 @@ listen('media-key', ({ payload: k }) => {
 
 const halo = document.querySelector('.halo');
 let drawnBreath = -1;
-let beatDue = false;
-let lastBeat = 0;
-/** Halo, glow and equalizer move with the engine's own updates, and stop with them. */
+let beating = false;
+/** Halo, glow and equalizer follow the music on every frame, and stop when it does. */
 function beat() {
-  if (beatDue || document.hidden) return;
-  beatDue = true;
-  if (!tt.drawing) requestAnimationFrame(() => drawBeat());
+  if (beating || document.hidden) return;
+  beating = true;
+  requestAnimationFrame(drawBeat);
 }
 function drawBeat() {
-  if (!beatDue) return;
-  beatDue = false;
-  breath += (breathTarget - breath) * (breathTarget > breath ? 0.5 : 0.12);
-  if (!playing) breathTarget *= 0.8;
+  breath += (breathTarget - breath) * (breathTarget > breath ? 0.3 : 0.06);
+  if (!playing) breathTarget *= 0.9;
   // Set the halo directly (a CSS variable on #deck restyled the whole deck every frame).
-  if (Math.abs(breath - drawnBreath) > 0.004) {
+  if (Math.abs(breath - drawnBreath) > 0.002) {
     drawnBreath = breath;
     halo.style.opacity = (0.38 + breath * 0.5).toFixed(3);
     halo.style.transform = `scale(${(0.96 + breath * 0.05).toFixed(4)})`;
   }
   ambient.breath = breath;
-  queue.pulse(lastLevel, playing);
-  if (!playing && breath > 0.005) setTimeout(beat, 33);
+  if (!resting) queue.pulse(lastLevel, playing);
+  beating = !document.hidden && (playing ? !resting : breath > 0.005);
+  if (beating) requestAnimationFrame(drawBeat);
 }
-// Every separate frame redraws the whole window, so everything that moves shares the record's.
-ambient.shared = () => tt.drawing;
-tt.onFrame = (now) => {
-  if (now - lastBeat > 28) {
-    lastBeat = now;
-    drawBeat();
-  }
-  ambient.tick(now);
-};
 
 // ------------------------------------------------------------------ library
 

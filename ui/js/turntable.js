@@ -35,7 +35,6 @@ const STYLUS_BASE = Math.atan2(STYLUS.y, STYLUS.x) / D;
 
 export class Turntable {
   constructor(el) {
-    this._rate = 1; // playback speed; the record spins faster or slower with it
     this.spin = null; // the steady turn, run by the compositor
     this.el = el;
     this.slot = el.querySelector('.record-slot');
@@ -75,25 +74,6 @@ export class Turntable {
     this.awake = false;
     this.still = false; // lite mode on computers: the record doesn't turn
     this.lite = false;
-    this._fps = 0; // frames a second for the steady turn; 0: every frame the screen has
-    this.onFrame = null; // called with the frames drawn here, so other effects can share them
-    this.wake();
-  }
-
-  get rate() { return this._rate; }
-  set rate(r) {
-    if (r === this._rate) return;
-    this._rate = r;
-    if (this.playing) this.wake();
-  }
-
-  /** True while this loop draws frames that others can join. */
-  get drawing() { return this.awake && !document.hidden; }
-
-  get fps() { return this._fps; }
-  set fps(n) {
-    if (n === this._fps) return;
-    this._fps = n;
     this.wake();
   }
 
@@ -140,10 +120,11 @@ export class Turntable {
   }
 
   loop(now) {
-    const dt = Math.min(0.15, (now - (this.last ?? now)) / 1000);
+    const dt = Math.min(0.05, (now - (this.last ?? now)) / 1000);
     this.last = now;
 
-    const target = this.playing && !this.still ? RPM_DEG * this.rate : 0;
+    // Always the same speed: slowing the song down shouldn't make Plouk itself look slow.
+    const target = this.playing && !this.still ? RPM_DEG : 0;
     const k = target > this.omega ? 2.6 : 1.7;
     this.omega += (target - this.omega) * (1 - Math.exp(-dt * k));
     if (!target && this.omega < 0.3) this.omega = 0;
@@ -158,17 +139,11 @@ export class Turntable {
       this.theta += (t - this.theta) * (1 - Math.exp(-dt * 9));
     }
     this.renderArm();
-    this.onFrame?.(now);
 
     const steady = this.mode !== 'anim' && this.mode !== 'drag' && now > this.awakeUntil;
     if (steady && !target && !this.omega) this.awake = false;
     else if (steady && target && Math.abs(target - this.omega) < 0.5) {
       this.omega = target;
-      if (this._fps) {
-        // A little early, so the frame isn't missed; the angle follows the real time anyway.
-        setTimeout(() => requestAnimationFrame(this.loop), 1000 / this._fps - 12);
-        return;
-      }
       this.awake = false;
       this.spinFreely();
     }
