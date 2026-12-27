@@ -257,7 +257,7 @@ export class Warp {
       card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
       return;
     }
-    this.mode = (await this.snapshot()) ? 'gpu' : 'css';
+    this.mode = (await this.snapshot()) ? 'gpu' : this.still ? 'dim' : 'css';
     if (this.mode === 'gpu') {
       clearTimeout(this.releaseTimer); // reopened before the last close finished: keep the buffer
       this.closing = false;
@@ -268,6 +268,8 @@ export class Warp {
       this.ambient.paused = true;
       this.run();
       this.animateTo(1, 760, ease.inOutCubic);
+    } else if (this.mode === 'dim') {
+      this.dim(card, true);
     } else {
       this.cssWarp(true);
     }
@@ -316,9 +318,21 @@ export class Warp {
       this.live = false;
       // Freeing the buffer is not urgent, and doing it now lands on the frame the interface returns.
       this.releaseTimer = setTimeout(() => this.release(), 400);
+    } else if (this.mode === 'dim') {
+      this.dim(card, false);
+      await away.finished.catch(() => {});
     } else {
       await this.cssWarp(false);
     }
+  }
+
+  /**
+   * Linux without a snapshot (Wayland): the interface stays where it is and only gets darker.
+   * Zooming all of it in a full-size window meant freezes of up to 0.2 s on small graphics chips,
+   * and WebKitGTK sometimes left the enlarged picture on screen for a frame.
+   */
+  dim(card, on) {
+    card.parentElement.classList.toggle('dim', on);
   }
 
   /**

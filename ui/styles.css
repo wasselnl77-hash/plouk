@@ -1499,6 +1499,17 @@ kbd {
 #warp.on { visibility: visible; }
 .options { position: absolute; inset: 0; z-index: 92; display: grid; place-items: center; pointer-events: none; }
 .options.open { pointer-events: auto; }
+.options::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgb(5, 5, 8);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.28s ease-out;
+}
+.options.dim::before { opacity: 0.74; }
+.opt-card { z-index: 1; }
 .opt-card {
   width: min(800px, calc(100% - 80px));
   height: min(560px, calc(100% - 110px));
@@ -1657,6 +1668,29 @@ kbd {
 /* ------------------------------------------------------------------ platforms */
 
 .sheet-handle { display: none; }
+/* Linux: no live blur behind surfaces. It was redrawn with every frame of the record and halved the
+   frame rate in a full-size window. The glow behind the panels is soft anyway; what floats over text
+   gets a denser fill instead. */
+#app.os-linux :is(.titlebar, .glass, .arm-bubble, .drop-overlay, .modal, .toast) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#app.os-linux :is(.modal-card, .dropdown, .ctx-menu, .popover, .opt-card, .update-card) { --glass-fill: rgb(16, 16, 22); }
+/* A new song's colour arrives at once: fading it repainted everything that uses it, for 1.6 s. */
+#app.os-linux { transition: none; }
+#app.os-linux :is(.sidebar, .panel)::after { transition: opacity 0.4s; }
+/* The record's surface comes as a picture (vinyl.js); its cover sits on a layer of its own. */
+.deck.baked .grooves { background: var(--vinyl) center / 100% 100% no-repeat; }
+.deck.baked .grooves::after { display: none; }
+.deck.baked .sheen { background: var(--vinyl-sheen) center / 100% 100% no-repeat; mix-blend-mode: normal; mask: none; -webkit-mask: none; }
+.deck.baked .label { transition: none; will-change: transform; }
+#app.os-linux .arm-bubble, #app.os-linux .toast { background: rgba(16, 16, 22, 0.95); }
+#app.os-linux .modal { background: rgba(4, 4, 7, 0.68); }
+#app.os-linux .drop-overlay {
+  background:
+    radial-gradient(520px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+    rgba(5, 5, 8, 0.8);
+}
 #app.os-macos, #app.mobile { --radius-win: 0px; }
 #app.os-macos::after, #app.mobile::after { display: none; }
 #app.os-macos .titlebar { padding-left: 82px; } /* room for the traffic lights */

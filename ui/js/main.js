@@ -1,5 +1,6 @@
 import { invoke, listen, appWindow, isTauri } from './api.js';
 import { Ambient } from './ambient.js';
+import { bakeVinyl } from './vinyl.js';
 import { extractPalette, DEFAULT_PALETTE } from './palette.js';
 import { Turntable } from './turntable.js';
 import { Queue } from './queue.js';
@@ -2066,6 +2067,10 @@ async function boot() {
   Object.assign(PLAT, (await invoke('platform').catch(() => null)) || {});
   app.classList.add(`os-${PLAT.os}`);
   app.classList.toggle('mobile', !!PLAT.mobile);
+  if (PLAT.os === 'linux') {
+    warp.still = true;
+    bakeVinyl($('deck'), $('recordSlot'));
+  }
   if (isMac()) document.querySelectorAll('kbd').forEach((k) => k.textContent === 'Ctrl' && (k.textContent = '⌘'));
   if (PLAT.mobile) setupSheet();
   const saved = await invoke('load_state').catch(() => null);
