@@ -79,8 +79,12 @@ export class MenuBar {
     const title = this.titles.find((t) => t.dataset.menu === id);
     const menu = this.menus().find((m) => m.id === id);
     if (!title || !menu) return;
-    const wasOpen = !!this.openId;
-    const from = wasOpen ? this.drop.getBoundingClientRect() : null;
+    // Still on screen (open, or halfway through closing)? Then carry on from exactly what is visible.
+    const visible = this.drop.classList.contains('open');
+    const from = visible ? this.drop.getBoundingClientRect() : null;
+    const fromOpacity = visible ? getComputedStyle(this.drop).opacity : 0;
+    // An older animation left running would come back once the new one ends.
+    this.anim?.cancel();
 
     this.titles.forEach((t) => t.classList.toggle('open', t === title));
     this.bar.classList.add('hovering', 'menu-open');
@@ -94,19 +98,20 @@ export class MenuBar {
     this.drop.classList.add('open');
     const to = this.drop.getBoundingClientRect();
 
-    if (wasOpen && from) {
-      // Morph from the previous menu's box into this one.
-      this.drop.animate(
+    if (from) {
+      // The box itself changes size; scaling it stretched the text along the way.
+      const box = (r) => ({ width: `${r.width}px`, height: `${r.height}px`, overflow: 'hidden' });
+      this.anim = this.drop.animate(
         [
-          { transform: `translate(${from.left - to.left}px, 0) scale(${from.width / to.width}, ${from.height / to.height})` },
-          { transform: 'none' },
+          { ...box(from), opacity: fromOpacity, transform: `translateX(${from.left - to.left}px)` },
+          { ...box(to), opacity: 1, transform: 'none' },
         ],
-        { duration: 380, easing: 'cubic-bezier(.22,1,.36,1)' }
+        { duration: 320, easing: 'cubic-bezier(.22,1,.36,1)' }
       );
-      [...this.drop.children].forEach((c) => c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: 60, fill: 'backwards' }));
+      [...this.drop.children].forEach((c) => c.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' }));
     } else {
       const { easing, duration } = spring({ stiffness: 260, damping: 22 });
-      this.drop.animate(
+      this.anim = this.drop.animate(
         [
           { opacity: 0, transform: 'translateY(-8px) scale(.94)', filter: 'blur(6px)' },
           { opacity: 1, transform: 'none', filter: 'blur(0px)' },
@@ -130,19 +135,21 @@ export class MenuBar {
     this.titles.forEach((t) => t.classList.remove('open'));
     this.bar.classList.remove('menu-open');
     if (!this.bar.matches(':hover')) this.bar.classList.remove('hovering');
-    const a = this.drop.animate(
+    const { opacity, transform } = getComputedStyle(this.drop);
+    this.anim?.cancel();
+    const a = (this.anim = this.drop.animate(
       [
-        { opacity: 1, transform: 'none' },
+        { opacity, transform },
         { opacity: 0, transform: 'translateY(-4px) scale(.97)' },
       ],
       { duration: 160, easing: 'ease-in', fill: 'forwards' }
-    );
+    ));
     a.finished
       .then(() => {
-        if (!this.openId) this.drop.classList.remove('open');
+        this.drop.classList.remove('open');
         a.cancel();
       })
-      .catch(() => {});
+      .catch(() => {}); // opened again before it was gone
   }
 
   render(menu) {
