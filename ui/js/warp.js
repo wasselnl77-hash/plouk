@@ -32,6 +32,12 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   return length(p - a - ab * t);
 }
 
+/** Distance to the tonearm or its shadow; 0 and below is on it. */
+float armDist(vec2 q) {
+  return min(min(segDist(q, uArm[0], uArm[1]), segDist(q, uArm[1], uArm[2])) - uArmW.x,
+             min(segDist(q, uArm[3], uArm[4]), segDist(q, uArm[4], uArm[5])) - uArmW.y);
+}
+
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
 vec4 snap(vec2 uv) {
@@ -40,10 +46,11 @@ vec4 snap(vec2 uv) {
     vec2 q = vec2(uv.x * asp, uv.y);
     vec2 rel = q - uDisc.xy;
     if (dot(rel, rel) < uDisc.z * uDisc.z) {
-      float arm = min(min(segDist(q, uArm[0], uArm[1]), segDist(q, uArm[1], uArm[2])) - uArmW.x,
-                      min(segDist(q, uArm[3], uArm[4]), segDist(q, uArm[4], uArm[5])) - uArmW.y);
-      if (arm > 0.0) {
-        q = uDisc.xy + vec2(uTurn.x * rel.x - uTurn.y * rel.y, uTurn.y * rel.x + uTurn.x * rel.y);
+      if (armDist(q) > 0.0) {
+        rel = vec2(uTurn.x * rel.x - uTurn.y * rel.y, uTurn.y * rel.x + uTurn.x * rel.y);
+        // Where the turned record would show the arm's picture, take the vinyl from across the centre.
+        if (armDist(uDisc.xy + rel) <= 0.0) rel = -rel;
+        q = uDisc.xy + rel;
         uv = vec2(q.x / asp, q.y);
       }
     }
