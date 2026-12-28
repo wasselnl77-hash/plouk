@@ -18,11 +18,12 @@ const FRAG = `
 precision highp float;
 uniform sampler2D uTex;
 uniform vec2 uRes;
-uniform float uAmt, uTime, uOpaque;
+uniform float uAmt, uTime, uOpaque, uSamples;
 uniform vec3 uDisc;   // record centre and radius (x in aspect units, y up)
 uniform float uSpin;  // how far the record has turned since the snapshot (radians, clockwise)
 uniform vec2 uArm[6]; // tonearm and its shadow: two 3-point polylines, same units
 uniform vec2 uArmW;   // their half widths
+uniform vec2 uTurn;   // cos and sin of uSpin
 varying vec2 vUv;
 
 float segDist(vec2 p, vec2 a, vec2 b) {
@@ -38,12 +39,13 @@ vec4 snap(vec2 uv) {
     float asp = uRes.x / uRes.y;
     vec2 q = vec2(uv.x * asp, uv.y);
     vec2 rel = q - uDisc.xy;
-    float arm = min(min(segDist(q, uArm[0], uArm[1]), segDist(q, uArm[1], uArm[2])) - uArmW.x,
-                    min(segDist(q, uArm[3], uArm[4]), segDist(q, uArm[4], uArm[5])) - uArmW.y);
-    if (length(rel) < uDisc.z && arm > 0.0) {
-      float c = cos(uSpin), s = sin(uSpin);
-      q = uDisc.xy + vec2(c * rel.x - s * rel.y, s * rel.x + c * rel.y);
-      uv = vec2(q.x / asp, q.y);
+    if (dot(rel, rel) < uDisc.z * uDisc.z) {
+      float arm = min(min(segDist(q, uArm[0], uArm[1]), segDist(q, uArm[1], uArm[2])) - uArmW.x,
+                      min(segDist(q, uArm[3], uArm[4]), segDist(q, uArm[4], uArm[5])) - uArmW.y);
+      if (arm > 0.0) {
+        q = uDisc.xy + vec2(uTurn.x * rel.x - uTurn.y * rel.y, uTurn.y * rel.x + uTurn.x * rel.y);
+        uv = vec2(q.x / asp, q.y);
+      }
     }
   }
   vec4 c = texture2D(uTex, vec2(uv.x, 1.0 - uv.y)).bgra;
@@ -71,7 +73,8 @@ void main() {
   vec4 acc = vec4(0.0);
   float wsum = 0.0;
   for (int i = 0; i < 28; i++) {
-    float t = (float(i) + jitter) / 28.0;
+    if (float(i) >= uSamples) break; // short streaks need fewer steps
+    float t = (float(i) + jitter) / uSamples;
     float w = 1.0 - 0.65 * t;
     vec2 p = bent * (1.0 - spread * t);
     acc += snap(vec2(p.x / asp + 0.5, p.y + 0.5)) * w;
@@ -121,7 +124,7 @@ export class Warp {
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       this.u = Object.fromEntries(
-        ['uTex', 'uRes', 'uAmt', 'uTime', 'uOpaque', 'uDisc', 'uSpin', 'uArm', 'uArmW'].map((n) => [n, gl.getUniformLocation(p, n)])
+        ['uTex', 'uRes', 'uAmt', 'uTime', 'uOpaque', 'uDisc', 'uSpin', 'uArm', 'uArmW', 'uTurn', 'uSamples'].map((n) => [n, gl.getUniformLocation(p, n)])
       );
       this.tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, this.tex);
@@ -226,7 +229,10 @@ export class Warp {
     gl.uniform1f(this.u.uAmt, this.amt);
     gl.uniform1f(this.u.uTime, (performance.now() - this.t0) / 1000);
     const spin = this.recordAngle == null ? 0 : (((this.turntable.angle - this.recordAngle) % 360) + 360) % 360;
-    gl.uniform1f(this.u.uSpin, (spin * Math.PI) / 180);
+    const turn = (spin * Math.PI) / 180;
+    gl.uniform1f(this.u.uSpin, turn);
+    gl.uniform2f(this.u.uTurn, Math.cos(turn), Math.sin(turn));
+    gl.uniform1f(this.u.uSamples, Math.min(20, Math.ceil(5 + this.amt * 40)));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -257,7 +263,7 @@ export class Warp {
       card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'forwards' });
       return;
     }
-    this.mode = (await this.snapshot()) ? 'gpu' : this.still ? 'dim' : 'css';
+    this.mode = (await this.snapshot()) ? 'gpu' : 'css';
     if (this.mode === 'gpu') {
       clearTimeout(this.releaseTimer); // reopened before the last close finished: keep the buffer
       this.closing = false;
@@ -268,8 +274,6 @@ export class Warp {
       this.ambient.paused = true;
       this.run();
       this.animateTo(1, 760, ease.inOutCubic);
-    } else if (this.mode === 'dim') {
-      this.dim(card, true);
     } else {
       this.cssWarp(true);
     }
@@ -282,8 +286,9 @@ export class Warp {
       ],
       { duration: 720, delay: 240, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }
     );
+    // The rows used to sharpen from a blur too, but a dozen of those at once ate into the warp's frames.
     reveal.forEach((el, i) =>
-      el.animate([{ opacity: 0, transform: 'translateY(10px)', filter: 'blur(4px)' }, { opacity: 1, transform: 'none', filter: 'blur(0px)' }], {
+      el.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], {
         duration: 500,
         delay: 560 + i * 40,
         easing: 'cubic-bezier(.22,1,.36,1)',
@@ -318,21 +323,9 @@ export class Warp {
       this.live = false;
       // Freeing the buffer is not urgent, and doing it now lands on the frame the interface returns.
       this.releaseTimer = setTimeout(() => this.release(), 400);
-    } else if (this.mode === 'dim') {
-      this.dim(card, false);
-      await away.finished.catch(() => {});
     } else {
       await this.cssWarp(false);
     }
-  }
-
-  /**
-   * Linux without a snapshot (Wayland): the interface stays where it is and only gets darker.
-   * Zooming all of it in a full-size window meant freezes of up to 0.2 s on small graphics chips,
-   * and WebKitGTK sometimes left the enlarged picture on screen for a frame.
-   */
-  dim(card, on) {
-    card.parentElement.classList.toggle('dim', on);
   }
 
   /**

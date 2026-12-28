@@ -1,8 +1,8 @@
 //! Grabs Plouk's own window as pixels (X11) so the options transition can bend
 //! and radially blur the real interface on the GPU. Only Plouk's window is
-//! read, found through the window manager's client list by process id. Where
-//! this isn't possible (e.g. Wayland) it errors and the page falls back to a
-//! CSS-only warp.
+//! read, found through the window manager's client list by process id. Wayland
+//! doesn't allow that, so there the web view draws itself into a picture
+//! (`capture_view`). Where neither works the page falls back to a CSS-only warp.
 //!
 //! Output: width, height, depth as little-endian u32s, then BGRA rows.
 
@@ -68,7 +68,50 @@ pub fn capture() -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Wayland: asks the web view to draw what it currently shows into a picture.
+/// GTK only allows that on the main thread, so call this from another one.
+#[cfg(target_os = "linux")]
+pub fn capture_view(window: &tauri::WebviewWindow) -> Result<Vec<u8>, String> {
+    use std::{sync::mpsc, time::Duration};
+
+    let (tx, rx) = mpsc::channel();
+    window
+        .with_webview(move |view| {
+            let _ = tx.send(draw_view(&view.inner()));
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv_timeout(Duration::from_secs(1)).map_err(|e| e.to_string())?
+}
+
+#[cfg(target_os = "linux")]
+fn draw_view(view: &impl gtk::prelude::IsA<gtk::Widget>) -> Result<Vec<u8>, String> {
+    use gtk::{cairo, prelude::*};
+
+    let scale = view.scale_factor().max(1);
+    let (width, height) = (view.allocated_width() * scale, view.allocated_height() * scale);
+    let mut surface =
+        cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).map_err(|e| e.to_string())?;
+    surface.set_device_scale(scale as f64, scale as f64);
+    {
+        let cr = cairo::Context::new(&surface).map_err(|e| e.to_string())?;
+        view.draw(&cr);
+    }
+    surface.flush();
+
+    let row = width as usize * 4;
+    let stride = surface.stride() as usize;
+    let data = surface.data().map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(12 + row * height as usize);
+    out.extend_from_slice(&(width as u32).to_le_bytes());
+    out.extend_from_slice(&(height as u32).to_le_bytes());
+    out.extend_from_slice(&32u32.to_le_bytes());
+    for line in data.chunks(stride).take(height as usize) {
+        out.extend_from_slice(&line[..row]);
+    }
+    Ok(out)
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn capture() -> Result<Vec<u8>, String> {
-    Err("Window snapshots are only supported on Linux/X11".into())
+    Err("Window snapshots are only supported on Linux".into())
 }

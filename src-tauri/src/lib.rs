@@ -241,8 +241,16 @@ fn update_apply(app: AppHandle) -> Result<(), String> {
 
 /// Plouk's own window as raw pixels, for the options warp.
 #[tauri::command]
-async fn capture_window() -> Result<tauri::ipc::Response, String> {
-    tauri::async_runtime::spawn_blocking(snapshot::capture)
+async fn capture_window(window: tauri::WebviewWindow) -> Result<tauri::ipc::Response, String> {
+    let grab = move || {
+        let shot = snapshot::capture();
+        #[cfg(target_os = "linux")]
+        let shot = shot.or_else(|_| snapshot::capture_view(&window));
+        #[cfg(not(target_os = "linux"))]
+        let _ = window;
+        shot
+    };
+    tauri::async_runtime::spawn_blocking(grab)
         .await
         .map_err(|e| e.to_string())?
         .map(tauri::ipc::Response::new)

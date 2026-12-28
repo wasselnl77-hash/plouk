@@ -1499,17 +1499,6 @@ kbd {
 #warp.on { visibility: visible; }
 .options { position: absolute; inset: 0; z-index: 92; display: grid; place-items: center; pointer-events: none; }
 .options.open { pointer-events: auto; }
-.options::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: rgb(5, 5, 8);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.28s ease-out;
-}
-.options.dim::before { opacity: 0.74; }
-.opt-card { z-index: 1; }
 .opt-card {
   width: min(800px, calc(100% - 80px));
   height: min(560px, calc(100% - 110px));
