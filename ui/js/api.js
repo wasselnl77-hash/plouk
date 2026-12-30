@@ -127,6 +127,9 @@ async function mockInvoke(cmd, args = {}) {
       return { state: 'ready', version: 'mock' };
     case 'lyrics':
       await wait(300);
+      if (args.track.id === 'demo1') return { synced: null, plain: null, instrumental: false, source: null };
+      if (args.track.id === 'demo2') throw 'offline';
+      if (args.track.id === 'demo3') return { plain: 'Not synced at all\nJust some words\n\nAnd a second verse', source: 'LyricFind' };
       return {
         synced: Array.from({ length: 40 }, (_, i) => {
           const t = 4 + i * 4.2;
@@ -137,6 +140,11 @@ async function mockInvoke(cmd, args = {}) {
         }).join('\n'),
         source: 'Musixmatch',
       };
+    case 'load_own_lyrics':
+      return JSON.parse(localStorage.getItem('plouk-lyrics') || 'null');
+    case 'save_own_lyrics':
+      localStorage.setItem('plouk-lyrics', JSON.stringify(args.all));
+      return;
     case 'audio_load': {
       const dur = +String(args.path).split(':')[2] / 1000 || 200;
       return mockStart(dur, args.start || 0, args.autoplay);

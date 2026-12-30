@@ -61,10 +61,15 @@ So that's what it is. A turntable, a queue, and not much else.
 - **Keep a song.** Right-click a song and pick "Save song to Downloads".
   It lands in Downloads/Plouk as "Artist - Title", in the format
   it came in (usually .m4a or .opus). On a phone this needs Android 10.
+- **Lyrics, also your own.** They come from YouTube Music and LRCLIB and follow
+  the song. If they're wrong or missing, press the pencil: fix a word, paste
+  them, or load an .lrc or .txt file. "Set timing" plays the song while you
+  press Space at every line. Drop a whole pile of files named
+  "Artist - Title.lrc" on the window and each finds its song.
 - **Show it off, if you want.** Plouk can put what you're listening to on your
   Discord profile and scrobble it to Last.fm. Both are off until you turn
   them on.
-- **The small stuff you'd expect.** Synced lyrics, crossfade, a shelf with
+- **The small stuff you'd expect.** Crossfade, a shelf with
   everything you've dropped in, media keys, a tray icon, automatic updates,
   and it remembers where you left off. There's a lite mode for slower
   computers and phones.

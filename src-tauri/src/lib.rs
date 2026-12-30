@@ -453,13 +453,14 @@ fn media_volume(media: State<'_, Media>, volume: f64) {
 
 #[tauri::command]
 fn load_state(app: AppHandle) -> Option<Value> {
-    read_state(&app.path().app_data_dir().ok()?)
+    read_json(&app.path().app_data_dir().ok()?, "state")
 }
 
-/// The saved library. Every good one is copied aside at launch, so if the file is ever damaged
-/// (a crash or power cut while writing) the previous one is used instead of starting empty.
-fn read_state(dir: &std::path::Path) -> Option<Value> {
-    let (main, backup) = (dir.join("state.json"), dir.join("state.json.bak"));
+/// A saved file: the library ("state"), or the lyrics the user added ("lyrics"). Every good one is
+/// copied aside at launch, so if the file is ever damaged (a crash or power cut while writing) the
+/// previous one is used instead of starting empty.
+fn read_json(dir: &std::path::Path, name: &str) -> Option<Value> {
+    let (main, backup) = (dir.join(format!("{name}.json")), dir.join(format!("{name}.json.bak")));
     let read = |p: &std::path::Path| serde_json::from_slice::<Value>(&std::fs::read(p).ok()?).ok().filter(Value::is_object);
     if let Some(state) = read(&main) {
         let _ = std::fs::copy(&main, &backup);
@@ -471,19 +472,33 @@ fn read_state(dir: &std::path::Path) -> Option<Value> {
 /// Runs off the main thread: waiting for the disk there would freeze the window.
 #[tauri::command(async)]
 fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
+    write_json(&app, "state", &state)
+}
+
+#[tauri::command]
+fn load_own_lyrics(app: AppHandle) -> Option<Value> {
+    read_json(&app.path().app_data_dir().ok()?, "lyrics")
+}
+
+#[tauri::command(async)]
+fn save_own_lyrics(app: AppHandle, all: Value) -> Result<(), String> {
+    write_json(&app, "lyrics", &all)
+}
+
+fn write_json(app: &AppHandle, name: &str, value: &Value) -> Result<(), String> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join("state.json.tmp");
-    let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("{name}.json.tmp"));
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     let write = || -> std::io::Result<()> {
         let mut file = std::fs::File::create(&tmp)?;
         std::io::Write::write_all(&mut file, &bytes)?;
         file.sync_all() // on disk before it takes the place of the old one
     };
     write().map_err(|e| e.to_string())?;
-    std::fs::rename(tmp, dir.join("state.json")).map_err(|e| e.to_string())
+    std::fs::rename(tmp, dir.join(format!("{name}.json"))).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -719,6 +734,8 @@ pub fn run() {
             lastfm_scrobble,
             load_state,
             save_state,
+            load_own_lyrics,
+            save_own_lyrics,
             quit_app,
             set_mini,
             launch_hidden,
@@ -753,18 +770,18 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::read_state;
+    use super::read_json;
 
     #[test]
     fn a_damaged_library_falls_back_to_the_last_good_one() {
         let dir = std::env::temp_dir().join(format!("plouk-state-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(read_state(&dir).is_none());
+        assert!(read_json(&dir, "state").is_none());
         std::fs::write(dir.join("state.json"), br#"{"v":1,"library":[1]}"#).unwrap();
-        assert!(read_state(&dir).is_some());
+        assert!(read_json(&dir, "state").is_some());
         for damaged in [&b""[..], br#"{"v":1,"libr"#, b"null"] {
             std::fs::write(dir.join("state.json"), damaged).unwrap();
-            assert_eq!(read_state(&dir).unwrap()["library"][0], 1);
+            assert_eq!(read_json(&dir, "state").unwrap()["library"][0], 1);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

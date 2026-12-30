@@ -5,6 +5,7 @@ import { extractPalette, DEFAULT_PALETTE } from './palette.js';
 import { Turntable } from './turntable.js';
 import { Queue } from './queue.js';
 import { Lyrics } from './lyrics.js';
+import { OwnLyrics } from './words.js';
 import { spring, fmtTime, clamp } from './motion.js';
 import { MenuBar } from './menubar.js';
 import { Options, DEFAULT_SETTINGS } from './options.js';
@@ -82,7 +83,29 @@ const queue = new Queue($('queueList'), $('queueHead'), {
   onMenu: (i, x, y) => openRowMenu(i, x, y),
   onEmpty: (col) => (col.kind === 'own' ? `${PLAT.mobile ? 'Press and hold' : 'Right-click'} a song and choose “Add to playlist” to put it here` : 'No songs left in this playlist'),
 });
-const lyrics = new Lyrics($('lyricsView'), $('lyrics'), { onSeek: (t) => seekTo(t) });
+const lyrics = new Lyrics($('lyricsView'), $('lyrics'), { onSeek: (t) => seekTo(t), onAdd: () => words.edit() });
+const words = new OwnLyrics(
+  {
+    invoke, lyrics, currentTrack, seekTo,
+    toast: (...a) => toast(...a),
+    openModal: (...a) => openModal(...a),
+    mobile: () => !!PLAT.mobile,
+    tracks: () => S.library.flatMap((c) => c.tracks),
+    changed: () => currentTrack() && loadLyrics(currentTrack()),
+    pos: () => pos,
+    length: (track) => track.durationMs / 1000,
+    restart: () => {
+      seekTo(0);
+      if (!playing && !loadingSong()) togglePlay();
+    },
+  },
+  {
+    view: $('lyricsView'), form: $('wordsForm'), box: $('wordsBox'), title: $('wordsTitle'), hint: $('wordsHint'),
+    file: $('wordsFile'), reset: $('wordsReset'), cancel: $('wordsCancel'), time: $('wordsTime'),
+    bar: $('timeBar'), count: $('timeCount'), tap: $('timeTap'), undo: $('timeUndo'), stop: $('timeStop'),
+  }
+);
+$('lyricsEdit').addEventListener('click', () => words.edit());
 $('lyricsCopy').addEventListener('click', async () => {
   const text = lyrics.text;
   if (!text) return;
@@ -500,6 +523,7 @@ const menubar = new MenuBar($('menubar'), $('dropdown'), () => {
         { label: 'Options…', kbd: `${MOD()},`, action: () => options.open() },
         { label: 'Search…', kbd: `${MOD()}F`, action: () => search.open() },
         { label: 'New playlist…', action: () => library.create() },
+        { label: 'Load lyrics files…', action: () => words.addFromDisk() },
         { label: 'Play a Spotify or YouTube link…', kbd: `${MOD()}L`, action: () => openModal('pasteModal') },
         '-',
         { label: 'Hide to tray', kbd: `${MOD()}W`, action: hideToTray },
@@ -883,14 +907,28 @@ function prefetchNext() {
 }
 
 async function loadLyrics(track) {
-  if (lyricCache.has(track.id)) return lyrics.set(lyricCache.get(track.id));
+  words.songChanged(track);
+  if (words.timing) return; // the lines being timed stay on screen
+  const show = (res) => {
+    lyrics.set(res);
+    lyrics.update(pos, true);
+  };
+  const own = words.result(track);
+  if (own && own.source !== 'Mmble') return show(own);
+  const found = (res) => (own && !res.synced && !res.plain ? own : res); // real lyrics before Mmble's
+  if (lyricCache.has(track.id)) return show(found(lyricCache.get(track.id)));
   lyrics.loading();
+  const still = () => currentTrack()?.id === track.id && !words.timing && lyrics.view.classList.contains('waiting');
   try {
     const res = await invoke('lyrics', { track: reqOf(track) });
     lyricCache.set(track.id, res);
-    if (currentTrack()?.id === track.id) lyrics.set(res);
+    if (still()) show(found(res));
   } catch {
-    if (currentTrack()?.id === track.id) lyrics.message("Couldn't load the lyrics", 'Check your internet connection.');
+    if (!still()) return;
+    if (own) return show(own);
+    lyrics.message("Couldn't load the lyrics", 'Check your internet connection.', {
+      actions: [{ label: 'Try again', run: () => loadLyrics(track) }, { label: 'Add lyrics', run: () => words.edit() }],
+    });
   }
 }
 
@@ -1754,6 +1792,8 @@ window.addEventListener('drop', (e) => {
   dragDepth = 0;
   setDragging(false);
   const dt = e.dataTransfer;
+  const files = [...(dt?.files || [])];
+  if (files.some((f) => /\.(lrc|txt)$/i.test(f.name))) return words.addFiles(files);
   const parts = [];
   for (const type of dt?.types || []) {
     if (type === 'Files') continue;
@@ -1766,7 +1806,7 @@ window.addEventListener('drop', (e) => {
 });
 
 document.addEventListener('paste', (e) => {
-  if (e.target.closest?.('input')) return;
+  if (e.target.closest?.('input, textarea')) return;
   const text = e.clipboardData?.getData('text') || '';
   if (LINK_RE.test(text)) loadFromText(text, { x: innerWidth / 2, y: innerHeight / 2 });
 });
@@ -1873,6 +1913,7 @@ function openModal(id, on = true) {
   if (!on && $(id).contains(document.activeElement)) document.activeElement.blur(); // or the closed box keeps eating the keys
   if (id === 'pasteModal' && on) setTimeout(() => $('pasteInput').focus(), 50);
   if (id === 'nameModal' && !on) nameDone?.(null);
+  if (id === 'wordsModal' && !on) words.closed();
 }
 const closeModals = () => document.querySelectorAll('.modal.open').forEach((m) => openModal(m.id, false));
 
@@ -1935,6 +1976,7 @@ window.addEventListener('keydown', (e) => {
     return; // Ctrl+V falls through to the paste handler
   }
   if (options.isOpen) return;
+  if (!mini && words.key(e)) return;
   if (mini && k === 'Escape') {
     setMini(false);
     return;
@@ -2073,6 +2115,7 @@ async function boot() {
   if (saved && saved.v === 1) Object.assign(S, saved, { muted: false });
   S.settings = { ...DEFAULT_SETTINGS, ...(saved?.settings || {}) };
   S.library.forEach(ensureKeys);
+  await words.load();
   if (S.settings.lite == null) S.settings.lite = !!PLAT.mobile;
   if (S.settings.launchVolume !== 'last') S.volume = S.settings.launchVolume;
   applySettings();
