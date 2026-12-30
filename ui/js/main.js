@@ -883,11 +883,10 @@ function prefetchNext() {
 }
 
 async function loadLyrics(track) {
-  const dur = track.durationMs / 1000;
   if (lyricCache.has(track.id)) return lyrics.set(lyricCache.get(track.id));
   lyrics.loading();
   try {
-    const res = await invoke('lyrics', { title: track.title, artist: track.artist, duration: dur });
+    const res = await invoke('lyrics', { track: reqOf(track) });
     lyricCache.set(track.id, res);
     if (currentTrack()?.id === track.id) lyrics.set(res);
   } catch {

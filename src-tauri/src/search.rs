@@ -4,7 +4,11 @@
 //! format, so everything here has a slower way round: see `songs` and
 //! `Resolver::fetch`.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
 
 use serde_json::{json, Value};
 
@@ -41,12 +45,29 @@ pub async fn songs(resolver: &Arc<Resolver>, query: &str) -> Result<Vec<Track>, 
 
 /// The YouTube video that surely is this song, or None when nothing fits well enough.
 pub async fn find(want: &TrackReq) -> Option<String> {
-    let artist = want.artist.split(',').next().unwrap_or(&want.artist).trim();
-    let found = ask(&format!("{artist} {}", want.title)).await;
-    if let Err(e) = &found {
+    look(want).await.unwrap_or_else(|e| {
         eprintln!("[plouk] YouTube Music search failed: {e}");
+        None
+    })
+}
+
+/// Same, but tells "nothing fits" from "couldn't ask". Playing a song and showing its lyrics both
+/// need this, so answers are kept while Plouk runs: YouTube turns away who asks too often.
+pub(crate) async fn look(want: &TrackReq) -> Result<Option<String>, String> {
+    static KNOWN: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Default::default);
+    let key = format!("{}\n{}\n{}\n{}", want.title, want.artist, want.duration_ms, want.explicit);
+    if let Some(id) = KNOWN.lock().unwrap().get(&key) {
+        return Ok(id.clone());
     }
-    best(&found.ok()?, want).and_then(|t| t.yt_id.clone())
+    let artist = want.artist.split(',').next().unwrap_or(&want.artist).trim();
+    let found = ask(&format!("{artist} {}", want.title)).await?;
+    let id = best(&found, want).and_then(|t| t.yt_id.clone());
+    let mut known = KNOWN.lock().unwrap();
+    if known.len() > 2000 {
+        known.clear();
+    }
+    known.insert(key, id.clone());
+    Ok(id)
 }
 
 async fn ask(query: &str) -> Result<Vec<Track>, String> {
@@ -153,13 +174,18 @@ fn bigger(url: &str) -> String {
 // ------------------------------------------------------------------ picking the right one
 
 /// Lowercase letters and digits only, words separated by one space.
-fn plain(s: &str) -> String {
-    let spaced: String = s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+pub(crate) fn plain(s: &str) -> String {
+    // "ｉｎｊｕｒｙ" is written with wide letters; they stand for the ordinary ones.
+    let narrow = |c: char| match c {
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        _ => c,
+    };
+    let spaced: String = s.chars().map(narrow).collect::<String>().to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
     spaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The title without "(feat. …)" and "- Remastered 2011".
-fn core(title: &str) -> String {
+pub(crate) fn core(title: &str) -> String {
     let short = title.split(" - ").next().unwrap_or(title);
     let short = short.split(['(', '[']).next().unwrap_or(short);
     let short = plain(short);
@@ -174,7 +200,7 @@ const OTHER_VERSIONS: [&str; 14] = [
 /// Words that may mean one, but often sit on the ordinary version too.
 const MAYBE_OTHER: [&str; 2] = ["edit", "mix"];
 
-fn has_words(text: &str, words: &str) -> bool {
+pub(crate) fn has_words(text: &str, words: &str) -> bool {
     format!(" {text} ").contains(&format!(" {words} "))
 }
 

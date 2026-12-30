@@ -1051,6 +1051,7 @@ input[type='range']::-webkit-slider-thumb {
 .lyrics-scroll.note-mode, .lyrics-scroll.plain { position: absolute; inset: 0; transform: none !important; }
 .lyrics-scroll.plain { overflow-y: auto; padding-top: 30px; padding-bottom: 80px; user-select: text; -webkit-user-select: text; }
 .plain-note { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); margin-bottom: 16px; }
+.lyrics-credit { margin-top: 28px; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .plain-text { white-space: pre-line; font-size: 16px; font-weight: 600; line-height: 1.75; color: var(--text-2); }
 .lyrics-note { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 30px; }
 .ln-title { font-size: 17px; font-weight: 800; color: var(--text-2); }

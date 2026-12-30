@@ -307,8 +307,8 @@ fn engine_state(resolver: State<'_, Arc<Resolver>>) -> EngineState {
 }
 
 #[tauri::command]
-async fn lyrics(title: String, artist: String, duration: f64) -> Result<lyrics::Lyrics, String> {
-    lyrics::find(&title, &artist, duration).await
+async fn lyrics(track: TrackReq) -> Result<lyrics::Lyrics, String> {
+    lyrics::find(&track).await
 }
 
 // ------------------------------------------------------------- audio

@@ -88,6 +88,7 @@ export class Lyrics {
         return el;
       });
       this.scroll.append(frag);
+      this.credit(result.source);
       this.active = -1;
       this.manual = 0;
       this.scroll.style.transition = 'none';
@@ -104,10 +105,20 @@ export class Lyrics {
       this.scroll.innerHTML = '<div class="plain-note">Not synced · scroll to read</div><div class="plain-text"></div>';
       this.scroll.querySelector('.plain-text').textContent = result.plain;
       this.setText(result.plain);
+      this.credit(result.source);
       return;
     }
     if (result?.instrumental) this.message('Instrumental', 'No words — just listen.');
-    else this.message('No lyrics found', 'LRCLIB has nothing for this song yet.');
+    else this.message('No lyrics found', 'Neither YouTube Music nor LRCLIB has them yet.');
+  }
+
+  /** Who the words come from, below the last line. */
+  credit(source) {
+    if (!source) return;
+    const el = document.createElement('div');
+    el.className = 'lyrics-credit';
+    el.textContent = `Lyrics from ${source}`;
+    this.scroll.append(el);
   }
 
   update(pos, jump = false) {

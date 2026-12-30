@@ -135,6 +135,7 @@ async function mockInvoke(cmd, args = {}) {
           const lines = ['Neon on the window, rain in slow motion', 'I keep the city humming in my chest', '', 'We were glass and static, nothing else', 'Turn it up, the night is ours again', 'Every light a record spinning'];
           return `[${String(m).padStart(2, '0')}:${s}] ${lines[i % lines.length]}`;
         }).join('\n'),
+        source: 'Musixmatch',
       };
     case 'audio_load': {
       const dur = +String(args.path).split(':')[2] / 1000 || 200;
